@@ -1,4 +1,7 @@
 import unittest
+from unittest import mock
+
+import numpy as np
 
 from hyram.qra.kr_scenarios import (
     ASSUMPTION_LEVELS,
@@ -81,6 +84,70 @@ class TestKrStandardScenarios(unittest.TestCase):
 
 class TestKrSegmentRiskIntegration(unittest.TestCase):
 
+    def test_gui_qra_settings_are_forwarded_to_equipment_analysis(self):
+        leak_frequencies = {
+            category: [1.0e-6] * 5
+            for category in ('hose', 'valve', 'joint', 'pipe')
+        }
+        failure_override = object()
+        design = {
+            **SITE_INPUTS,
+            'locations': [[13.0, 0.0, 1.0]],
+            'occupant_counts': [1],
+            'occupant_hours': [100],
+            'component_counts': {
+                'hose': 2, 'valve': 3, 'joint': 4, 'pipe': 5,
+            },
+            'component_frequencies': leak_frequencies,
+            'failure_set_override': failure_override,
+            'detection_credit': 0.97,
+            'overp_method': 'tnt',
+            'tnt_factor': 0.08,
+            'bst_flame_speed': 4.0,
+            'ign_probs': {
+                'flow_thresholds': [0.5],
+                'immed_ign_probs': [0.1, 0.2],
+                'delayed_ign_probs': [0.3, 0.4],
+            },
+            'probit_thermal_id': 'eise',
+            'exposure_time': 42.0,
+            'probit_overp_id': 'head',
+            'nozzle_model': 'yuce',
+            'rel_angle': 0.25,
+        }
+        fake_results = {
+            'position_qrads': np.zeros((1, 5)),
+            'position_overps': np.zeros((1, 5)),
+            'position_impulses': np.zeros((1, 5)),
+            'leak_results': [
+                {'frequency': 0.0, 'result_dicts': []} for _ in range(5)
+            ],
+        }
+
+        with mock.patch(
+                'hyram.qra.kr_segment_risk.analysis.conduct_analysis',
+                return_value=fake_results) as conduct:
+            run_kr_segment_analysis(
+                'vehicle', station_type='700bar', design_variables=design,
+                calculate_structural_response=False, verbose=False)
+
+        kwargs = conduct.call_args.kwargs
+        self.assertIs(kwargs['failure_set'], failure_override)
+        self.assertEqual(kwargs['detection_credit'], 0.97)
+        self.assertEqual(kwargs['overp_method'], 'tnt')
+        self.assertEqual(kwargs['tnt_factor'], 0.08)
+        self.assertEqual(kwargs['bst_flame_speed'], 4.0)
+        self.assertEqual(kwargs['ign_probs'], design['ign_probs'])
+        self.assertEqual(kwargs['exposure_time'], 42.0)
+        self.assertEqual(kwargs['rel_angle'], 0.25)
+        self.assertEqual(
+            {component.category: component.quantity
+             for component in kwargs['component_set']},
+            design['component_counts'])
+        self.assertTrue(all(
+            component.leak_freqs == [1.0e-6] * 5
+            for component in kwargs['component_set']))
+
     def test_segment_analysis_returns_cantilever_structural_response(self):
         result = run_kr_segment_analysis(
             'compressor_to_storage',
@@ -121,6 +188,18 @@ class TestKrSegmentRiskIntegration(unittest.TestCase):
                 create_plots=False,
                 verbose=False,
             )
+
+    def test_wall_structural_response_can_be_skipped(self):
+        result = run_kr_segment_analysis(
+            'compressor_to_storage',
+            station_type='350bar',
+            design_variables=SITE_INPUTS,
+            calculate_structural_response=False,
+            create_plots=False,
+            verbose=False,
+        )
+
+        self.assertIsNone(result['structural_response'])
 
     def test_standard_scenario_includes_diagnostics(self):
         result = run_standard_scenario(

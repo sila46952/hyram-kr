@@ -296,6 +296,18 @@ def do_qra_analysis(analysis_id, params: dict, global_status_dict: dict):
     if params.get('humid') is None:
         raise ValueError('Enter site relative humidity')
 
+    # Reuse the exact GUI-resolved QRA inputs in the Korean equipment-level
+    # publication figures.  Frequencies are per component; quantities are
+    # partitioned among equipment by the visualization integration layer.
+    gui_component_counts = {
+        component: math.ceil(params[quantity])
+        for component, quantity in zip(component_keys, quantity_keys)
+    }
+    gui_component_frequencies = {
+        component.category: list(component.leak_freqs)
+        for component in component_set
+    }
+
     try:
         # analysis_dict = {'status': 1}
         analysis_dict = qra.conduct_analysis(pipe_inner_diam=pipe_d,
@@ -344,6 +356,21 @@ def do_qra_analysis(analysis_id, params: dict, global_status_dict: dict):
                 'rel_species': rel_species,
                 'rel_humid': params['humid'],
                 'nozzle': params['nozzle'],
+                'detection_credit': params['detection'],
+                'overp_method': params['overp_method'],
+                'tnt_factor': params['tnt_factor'],
+                'bst_flame_speed': mach_speed,
+                'ign_probs': ign_probs,
+                'probit_thermal_id': params['thermal_probit'],
+                'exposure_time': params['exposure_t'],
+                'probit_overp_id': params['overp_probit'],
+                'nozzle_model': params['nozzle'],
+                'rel_angle': params['rel_angle'],
+                'mass_flow_rates': mass_flow_rates,
+                'ft_overrides': f_release_overrides,
+                'component_counts': gui_component_counts,
+                'component_frequencies': gui_component_frequencies,
+                'failure_set_override': failure_set,
                 'wall_x':           params.get('wall_x',           100.0),
                 'wall_width':       params.get('wall_width',       100.0),
                 'wall_height':      params.get('wall_height',        2.0),
@@ -390,14 +417,16 @@ def do_qra_analysis(analysis_id, params: dict, global_status_dict: dict):
                 'leak_source':         params.get('leak_source',         'dispenser'),
             }
             kr_paths = generate_all_kr_plots(analysis_dict, locs, output_dir, rel_params=rel_params)
-            analysis_dict['kr_concentric_plot']           = kr_paths.get('concentric')
+            # 논문 재현에 사용하지 않는 장식성 위험영역 이미지 4종은
+            # 생성·표시·결과폴더 저장 대상에서 제외한다.
+            analysis_dict['kr_concentric_plot']           = None
             analysis_dict['kr_flame_comparison']          = kr_paths.get('flame_comparison')
             # kr_explosion_comparison: 결과 화면에서 제거
             # kr_blast_overpressure_scenario: 결과 화면에서 제거
-            analysis_dict['kr_station_layout']              = kr_paths.get('station_layout')
+            analysis_dict['kr_station_layout']              = None
             analysis_dict['kr_flame_contour']             = kr_paths.get('flame_contour')
             # 구형 과압 임계값 기반 방호벽 결과는 제거
-            analysis_dict['kr_extreme_explosion_scenarios']     = kr_paths.get('extreme_explosion_scenarios')
+            analysis_dict['kr_extreme_explosion_scenarios']     = None
             # kr_sdof_time_history: 결과 화면에서 제거
             # kr_wall_thickness_sensitivity: 결과 화면에서 제거
             analysis_dict['kr_pll_contribution']          = kr_paths.get('pll_contribution')
@@ -415,17 +444,13 @@ def do_qra_analysis(analysis_id, params: dict, global_status_dict: dict):
             analysis_dict['kr_kgs_compliance']            = kr_paths.get('kgs_compliance_data')
             analysis_dict['kr_equipment_contributions']   = kr_paths.get('equipment_contribution_data')
 
-            # 분석 결과 이미지를 kr_visualizations에 자동 복사
+            # 논문용 결과 이미지 5종을 바탕화면의 HyRAM-KR 수정 폴더에도 자동 보관한다.
+            # 기존 HyRAM+ 세션 결과는 그대로 유지하며, 실행별 폴더를 사용해 덮어쓰지 않는다.
             try:
-                h2_pressure = params.get('h2_pressure', 'bar350')
-                viz_base = Path.home() / 'Documents' / 'HyRAM-KR' / 'kr_visualizations'
-                viz_dest = viz_base / f'{now_str}_{h2_pressure}'
+                viz_base = Path.home() / 'Desktop' / 'HyRAM-KR 수정' / '결과 이미지'
+                viz_dest = viz_base / output_dirname
                 viz_dest.mkdir(parents=True, exist_ok=True)
                 displayed_keys = [
-                    'concentric',
-                    'station_layout',
-                    'blast_overpressure_scenario',
-                    'extreme_explosion_scenarios',
                     'segment_contribution',
                     'fp_comparison',
                     'equipment_structural_results',
@@ -439,7 +464,11 @@ def do_qra_analysis(analysis_id, params: dict, global_status_dict: dict):
                     src_path = Path(src)
                     if src_path.is_file():
                         shutil.copy2(src_path, viz_dest / src_path.name)
-                proc_log.info(f"분석 이미지 자동 저장: {viz_dest}")
+                        for extension in ('.svg', '.pdf'):
+                            vector_path = src_path.with_suffix(extension)
+                            if vector_path.is_file():
+                                shutil.copy2(vector_path, viz_dest / vector_path.name)
+                proc_log.info(f"논문용 결과 이미지 자동 저장: {viz_dest}")
             except Exception as copy_exc:
                 proc_log.warning(f"이미지 자동 저장 실패: {copy_exc}")
 

@@ -253,19 +253,40 @@ def validate_operating_inputs(values):
         raise ValueError('상대습도는 0과 1 사이의 부지 조건으로 입력해야 합니다.')
 
 
-def build_segment_component_set(segment):
-    counts = segment['component_counts']
+def build_segment_component_set(segment, design=None):
+    """Build a segment set with the GUI-resolved per-component frequencies."""
+    design = design or {}
+    counts = {
+        category: int(quantity)
+        for category, quantity in segment['component_counts'].items()
+        if int(quantity) > 0
+    }
+    categories = list(counts.keys())
+    frequency_overrides = design.get('component_frequencies') or {}
+    frequencies = None
+    if frequency_overrides:
+        frequencies = [frequency_overrides.get(category)
+                       for category in categories]
+        # A partial frequency dictionary must not mix GUI values and hidden
+        # defaults.  Fall back as a whole for backwards-compatible callers.
+        if any(value is None for value in frequencies):
+            frequencies = None
     return create_component_set(
-        categories=list(counts.keys()),
+        categories=categories,
         quantities=list(counts.values()),
         species='h2',
         saturated_phase=None,
+        frequencies=frequencies,
     )
 
 
 def build_failure_set(segment, design):
     if segment.get('failure_set') != 'kr_dispenser':
         return None
+
+    failure_override = design.get('failure_set_override')
+    if failure_override is not None:
+        return failure_override
 
     num_vehicles = design.get('num_vehicles', KR_STATION_OPS['num_vehicles'])
     daily_fuelings = design.get('daily_fuelings', KR_STATION_OPS['daily_fuelings'])
@@ -843,7 +864,8 @@ def run_kr_segment_analysis(segment_key, station_type='350bar',
                             design_variables=None, wall=None,
                             wall_states=None, output_dir=None,
                             create_plots=False, verbose=False,
-                            use_sdof=True, wall_sdof_spec=None):
+                            use_sdof=True, wall_sdof_spec=None,
+                            calculate_structural_response=True):
     """
     국내 수소충전소 특정 설비 구간의 QRA를 수행합니다.
 
@@ -865,6 +887,9 @@ def run_kr_segment_analysis(segment_key, station_type='350bar',
     wall_sdof_spec : dict or None
         SDOF 구조 물성 오버라이드. None 이면 DEFAULT_WALL_SDOF_SPEC 사용.
         예: {'thickness_m': 0.25, 'fc_mpa': 30.0, 'rho_pct': 0.5}
+    calculate_structural_response : bool
+        False이면 기본 QRA와 KGS 판정만 수행하고 방호벽 SDOF 구조응답은
+        계산하지 않는다. 방호벽 미설치 시 사용하는 명시적 분기이다.
     """
     if not use_sdof:
         raise ValueError('구형 과압 임계값 판정은 제거되었습니다. 캔틸레버 SDOF를 사용하세요.')
@@ -874,15 +899,18 @@ def run_kr_segment_analysis(segment_key, station_type='350bar',
 
     for key in [
         'rel_pres', 'rel_temp', 'pipe_inner_diam', 'amb_temp', 'amb_pres',
-        'rel_humid', 'detection_credit', 'discharge_coeff', 'overp_method',
-        'tnt_factor', 'bst_flame_speed', 'exposure_time',
+        'rel_species', 'rel_phase', 'rel_humid', 'detection_credit',
+        'discharge_coeff', 'overp_method', 'tnt_factor', 'bst_flame_speed',
+        'ign_probs', 'probit_thermal_id', 'exposure_time',
+        'probit_overp_id', 'nozzle_model', 'rel_angle', 'mass_flow_rates',
+        'ft_overrides',
     ]:
         if key in design:
             defaults[key] = design[key]
 
     validate_operating_inputs(defaults)
 
-    component_set = build_segment_component_set(segment)
+    component_set = build_segment_component_set(segment, design)
     failure_set = build_failure_set(segment, design)
     locations = segment['locations']
     occupant_hours = segment['occupant_hours']
@@ -897,6 +925,7 @@ def run_kr_segment_analysis(segment_key, station_type='350bar',
         rel_species=defaults['rel_species'],
         locations=locations,
         rel_phase=defaults['rel_phase'],
+        ign_probs=defaults.get('ign_probs'),
         component_set=component_set,
         failure_set=failure_set,
         occupant_hours=occupant_hours,
@@ -909,7 +938,10 @@ def run_kr_segment_analysis(segment_key, station_type='350bar',
         exposure_time=defaults['exposure_time'],
         probit_overp_id=defaults['probit_overp_id'],
         nozzle_model=defaults['nozzle_model'],
+        rel_angle=defaults.get('rel_angle', 0.0),
         rel_humid=defaults['rel_humid'],
+        mass_flow_rates=defaults.get('mass_flow_rates'),
+        ft_overrides=defaults.get('ft_overrides'),
         verbose=verbose,
         output_dir=output_dir,
         create_plots=create_plots,
@@ -935,17 +967,19 @@ def run_kr_segment_analysis(segment_key, station_type='350bar',
         },
     )
 
-    # 공식 구조응답 경로: 반사과압·반사임펄스 → 캔틸레버 Newmark-β SDOF.
-    sdof_spec = dict(DEFAULT_WALL_SDOF_SPEC)
-    if wall_sdof_spec:
-        sdof_spec.update(wall_sdof_spec)
-    sdof_spec['height_m'] = float(
-        wall_for_calc.get('height', DEFAULT_WALL.get('height', 3.0)))
-    structural_response = apply_wall_damage_sdof(
-        results, locations, occupant_counts, occupant_hours,
-        wall=wall_for_calc,
-        wall_spec=sdof_spec,
-    )
+    structural_response = None
+    if calculate_structural_response:
+        # 공식 구조응답 경로: 반사과압·반사임펄스 → 캔틸레버 Newmark-β SDOF.
+        sdof_spec = dict(DEFAULT_WALL_SDOF_SPEC)
+        if wall_sdof_spec:
+            sdof_spec.update(wall_sdof_spec)
+        sdof_spec['height_m'] = float(
+            wall_for_calc.get('height', DEFAULT_WALL.get('height', 3.0)))
+        structural_response = apply_wall_damage_sdof(
+            results, locations, occupant_counts, occupant_hours,
+            wall=wall_for_calc,
+            wall_spec=sdof_spec,
+        )
 
     return {
         'segment_key': segment_key,

@@ -339,9 +339,72 @@ FormPage {
                         iconSrc: 'building-user-solid'
                     }
 
+                    FormSectionHeader2 { title: "운전 및 환경조건" }
+                    Header3Description {
+                        txt: ("해석 대상 연료, 방출 유체 상태, 운전조건 및 주변 환경조건을 설정합니다. " +
+                              "이 항목은 좌측 ‘공통 상태 → 공통 입력값’과 같은 값을 공유하며, " +
+                              "어느 화면에서 수정해도 동일한 해석 입력에 반영됩니다.")
+                        Layout.bottomMargin: 5
+                    }
+                    ChoiceParamField {
+                        param: fuel_mix_c
+                        tipText: "해석 대상 연료 또는 연료 혼합물을 선택합니다."
+                        Layout.preferredWidth: componentFieldW
+                        selector.onActivated: {
+                            app_form.set_fuel_mix(selector.currentIndex);
+                        }
+                    }
+                    ChoiceParamField {
+                        param: rel_phase_c
+                        tipText: "방출 유체의 상(phase) 상태를 선택합니다."
+                        Layout.preferredWidth: componentFieldW
+                    }
+                    BoolParamField {
+                        param: rel_p_abs_c
+                        Layout.preferredWidth: componentFieldW
+                    }
+                    FloatParamField {
+                        param: rel_t_c
+                        tipText: "방출원 상류의 유체 온도를 입력합니다."
+                        Layout.preferredWidth: componentFieldW
+                        enabled: rel_phase_c.value === 'fluid'
+                        opacity: rel_phase_c.value === 'fluid' ? 1 : fadeVal
+                    }
+                    FloatParamField {
+                        param: rel_p_c
+                        tipText: "방출원 상류의 운전압력을 입력합니다. 절대압력 여부를 함께 확인하세요."
+                        Layout.preferredWidth: componentFieldW
+                    }
+                    FloatParamField {
+                        param: amb_t_c
+                        tipText: "해석 대상 부지의 주변 온도를 입력합니다."
+                        Layout.preferredWidth: componentFieldW
+                    }
+                    FloatParamField {
+                        param: amb_p_c
+                        tipText: "해석 대상 부지의 대기압을 입력합니다."
+                        Layout.preferredWidth: componentFieldW
+                    }
+                    FloatParamField {
+                        param: discharge_c
+                        tipText: "오리피스의 방출계수를 입력합니다."
+                        Layout.preferredWidth: componentFieldW
+                    }
+                    FloatParamField {
+                        param: humidity_c
+                        tipText: "해석 대상 부지의 상대습도를 입력합니다."
+                        Layout.preferredWidth: componentFieldW
+                    }
+                    ChoiceParamField {
+                        param: nozzle_c
+                        tipText: "과팽창 제트의 유효 방출조건을 계산할 가상 노즐 모델을 선택합니다."
+                        Layout.preferredWidth: componentFieldW
+                    }
+
                     FormSectionHeader2 {title: "부품"; }
                     Header3Description {
-                        txt: "시스템 내 각 부품 유형의 수량"
+                        txt: ("시스템 내 각 부품 유형의 총수량입니다. 누출빈도와 설비별 누출·폭발 " +
+                              "기여율에 반영되며, 동일한 배관·압력 조건의 폭발 과압 자체는 바꾸지 않습니다.")
                         Layout.bottomMargin: 5
                     }
 
@@ -428,6 +491,11 @@ FormPage {
                     anchors.top: paramLayout2.bottom
 
                     FormSectionHeader3 { title: "KGS 적용 기준 및 이격거리 판정" }
+                    Header3Description {
+                        txt: ("이 항목은 kr_kgs_compliance 판정표에 사용됩니다. 빈 값은 N/A이며, " +
+                              "전기설비·경계거리 값은 폭발하중이나 SDOF 구조응답을 직접 변경하지 않습니다.")
+                        Layout.bottomMargin: 5
+                    }
                     ChoiceParamField {
                         param: kgs_code_c
                         tipText: "수소 공급방식에 따라 제조식은 FP216, 저장식은 FP217을 선택합니다. 충전압력 등급과는 구분됩니다."
@@ -458,6 +526,11 @@ FormPage {
 
                     // ── 공칭충전압력 선택 ───────────────────────────
                     FormSectionHeader3 { title: "공칭충전압력 설정" }
+                    Header3Description {
+                        txt: ("충전소 등급과 실제 운전압력을 함께 확인하세요. 논문 기준은 " +
+                              "700 bar 등급과 87.5 MPa 해석압력입니다.")
+                        Layout.bottomMargin: 5
+                    }
                     ChoiceParamField {
                         param: h2_pressure_c
                         Layout.preferredWidth: componentFieldW
@@ -465,6 +538,11 @@ FormPage {
 
                     // ── 충전소 구성요소 배치 거리 ─────────────────────
                     FormSectionHeader3 { title: "충전소 구성요소 배치 거리 (압축기=0m 기준)" }
+                    Header3Description {
+                        txt: ("배치도·위험반경 도식용 위치입니다. 현재 기본 논문 결과 5종의 " +
+                              "설비별 구조표는 각 누출원에서 방호벽까지의 별도 wall distance를 사용합니다.")
+                        Layout.bottomMargin: 5
+                    }
                     FloatParamField {
                         param: station_storage_x_c
                         tipText: "압축기(0m)에서 저장탱크까지의 거리 (m)"
@@ -485,14 +563,15 @@ FormPage {
                     FormSectionHeader3 { title: "누출 발생 지점 (위험반경 원 중심)" }
                     ChoiceParamField {
                         param: leak_source_c
-                        tipText: "위험반경 시각화에서 누출이 발생하는 구성요소를 선택합니다. 선택한 위치가 폭발/화재 영향권 원의 중심이 됩니다."
+                        tipText: "배치 위험반경 도식의 원점을 선택합니다. 현재 기본 논문 결과 5종은 모든 설비를 독립 누출원으로 비교하므로 이 선택으로 설비별 기여도 순서를 제한하지 않습니다."
                         Layout.preferredWidth: componentFieldW
                     }
 
                     // ── 콘크리트 방호벽 파라미터 ──────────────────────
                     FormSectionHeader3 { title: "콘크리트 방호벽 설정 및 구조해석 입력" }
                     Header3Description {
-                        txt: "구조응답은 KGS 기초조건을 반영한 하부 고정–상부 자유 캔틸레버로 계산합니다. 상부 지지조건은 선택하지 않습니다."
+                        txt: ("방호벽 거리·높이·두께·콘크리트 강도·철근비·항복강도는 반사하중 기반 " +
+                              "하부 고정–상부 자유 캔틸레버 SDOF 응답에 사용됩니다.")
                         Layout.bottomMargin: 5
                     }
                     BoolParamField { param: kgs_wall_installed_c }
@@ -539,6 +618,11 @@ FormPage {
                     }
 
                     FormSectionHeader3 { title: "KGS 배근 및 기초 상세" }
+                    Header3Description {
+                        txt: ("아래 직경·간격·기초 치수는 KGS 판정값입니다. 구조해석 철근비 ρ와는 " +
+                              "별도 입력이므로 배근을 변경하면 철근비도 설계자료에 맞게 확인하세요.")
+                        Layout.bottomMargin: 5
+                    }
                     FloatParamField { param: kgs_rebar_diameter_mm_c; Layout.preferredWidth: componentFieldW }
                     FloatParamField { param: kgs_rebar_spacing_h_c; Layout.preferredWidth: componentFieldW }
                     FloatParamField { param: kgs_rebar_spacing_v_c; Layout.preferredWidth: componentFieldW }
@@ -560,7 +644,7 @@ FormPage {
                         id: pipeDInput
                         param: pipe_d_c
                         Layout.preferredWidth: componentFieldW
-                        input.tooltip.text: "양수를 입력하세요. 내경을 계산하려면 비워두세요."
+                        input.tooltip.text: "입력값과 단위를 함께 확인하세요. 예: 12 mm는 값 12와 단위 mm를 선택합니다. 내경을 계산하려면 비워두세요."
                     }
                     FloatNullableParamField {
                         id: pipeOdInput
@@ -1229,6 +1313,11 @@ FormPage {
                     }
 
                     FormSectionHeader3 {title: "물리적 결과 모델 옵션"; Layout.topMargin: 8; }
+                    Header3Description {
+                        txt: ("BST/TNT 선택과 해당 계수는 폭발 과압·임펄스 및 방호벽 구조응답에 " +
+                              "전달됩니다. Mach 값은 BST를 선택한 경우에만 사용됩니다.")
+                        Layout.bottomMargin: 5
+                    }
 
                     ChoiceParamField {
                         param: overp_method_c;

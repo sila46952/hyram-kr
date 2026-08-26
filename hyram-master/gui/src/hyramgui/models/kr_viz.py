@@ -2,7 +2,7 @@
 KGS 기준 위험 구역 시각화  v3.0  —  공학 보고서 스타일
 밝은 배경 · 표준 공학 색상 · ISO 안전 팔레트 · GIS+HyRAM 혼합 스타일
 """
-import os, math, logging
+import os, math, logging, re
 import textwrap
 import numpy as np
 import matplotlib
@@ -115,60 +115,226 @@ def _format_kgs_value(value):
     return str(value)
 
 
+_PUBLICATION_EQUIPMENT_ORDER = (
+    ('compressor', 'Compressor'),
+    ('storage', 'Storage tank'),
+    ('dispenser', 'Dispenser'),
+    ('vehicle', 'Vehicle'),
+)
+
+
+def _set_publication_rc():
+    """Apply the common journal-figure style without touching result data."""
+    matplotlib.rcParams.update({
+        'font.family': ['Times New Roman', 'Malgun Gothic', 'DejaVu Serif'],
+        'mathtext.fontset': 'stix',
+        'axes.unicode_minus': False,
+        'figure.dpi': 150,
+        'savefig.dpi': 600,
+        'font.size': 9,
+        'axes.facecolor': 'white',
+        'figure.facecolor': 'white',
+        'axes.edgecolor': 'black',
+        'axes.linewidth': 0.8,
+        'axes.grid': False,
+        'xtick.color': 'black',
+        'ytick.color': 'black',
+        'text.color': 'black',
+        'pdf.fonttype': 42,
+        'ps.fonttype': 42,
+        'svg.fonttype': 'none',
+    })
+
+
+def apply_publication_style(ax):
+    """Use a white field, black four-sided frame, and no decorative grid."""
+    ax.set_facecolor('white')
+    ax.grid(False)
+    for spine in ax.spines.values():
+        spine.set_visible(True)
+        spine.set_color('black')
+        spine.set_linewidth(0.8)
+    ax.tick_params(axis='both', colors='black', direction='out', width=0.8,
+                   length=3.5, labelsize=8)
+    ax.xaxis.label.set_color('black')
+    ax.yaxis.label.set_color('black')
+    ax.title.set_color('black')
+    return ax
+
+
+def format_scientific_axis(ax, axis='y', logarithmic=False):
+    """Format a numeric axis in standard scientific notation."""
+    target = ax.yaxis if axis == 'y' else ax.xaxis
+    if logarithmic:
+        target.set_major_formatter(matplotlib.ticker.LogFormatterMathtext())
+    else:
+        formatter = matplotlib.ticker.ScalarFormatter(useMathText=True)
+        formatter.set_scientific(True)
+        formatter.set_powerlimits((-3, 3))
+        target.set_major_formatter(formatter)
+    return ax
+
+
+def format_percentage_axis(ax):
+    """Apply a percentage scale while preserving the original percentage data."""
+    ax.set_xlim(0.0, 105.0)
+    ax.xaxis.set_major_locator(matplotlib.ticker.MultipleLocator(20.0))
+    return ax
+
+
+def style_publication_table(table, result_col=None, statuses=None):
+    """Style a Matplotlib table so statuses remain legible in grayscale."""
+    table.auto_set_font_size(False)
+    for (row, col), cell in table.get_celld().items():
+        cell.set_edgecolor('black')
+        cell.set_linewidth(0.55)
+        cell.PAD = 0.025
+        if row == 0:
+            cell.set_facecolor('#D9D9D9')
+            cell.get_text().set_weight('bold')
+            cell.get_text().set_color('black')
+            cell.get_text().set_ha('center')
+        else:
+            cell.set_facecolor('#F5F5F5' if row % 2 == 0 else 'white')
+            cell.get_text().set_color('black')
+            if result_col is not None and col == result_col and statuses:
+                status = str(statuses[row - 1]).upper()
+                cell.get_text().set_weight('bold')
+                if status == 'FAIL':
+                    cell.set_facecolor('#BFBFBF')
+                elif status in ('N/A', 'NA'):
+                    cell.set_facecolor('#E6E6E6')
+                    cell.get_text().set_style('italic')
+    return table
+
+
+def _publication_vector_formats():
+    """Return opt-in vector formats; PNG remains the only default output."""
+    raw = str(os.environ.get('HYRAM_KR_VECTOR_OUTPUT', '')).strip().lower()
+    if raw in ('1', 'true', 'yes', 'both', 'all'):
+        return ('svg', 'pdf')
+    requested = tuple(item.strip() for item in raw.replace(';', ',').split(','))
+    return tuple(item for item in requested if item in ('svg', 'pdf'))
+
+
+def save_publication_figure(fig, output_dir, filename):
+    """Save the required 600-dpi PNG and optional same-basename vector files."""
+    os.makedirs(output_dir, exist_ok=True)
+    out = os.path.join(output_dir, filename)
+    fig.savefig(out, dpi=600, bbox_inches='tight', pad_inches=0.04,
+                facecolor='white', edgecolor='none')
+    stem, _ = os.path.splitext(out)
+    for extension in _publication_vector_formats():
+        fig.savefig(f'{stem}.{extension}', format=extension,
+                    bbox_inches='tight', pad_inches=0.04,
+                    facecolor='white', edgecolor='none')
+    plt.close(fig)
+    return out
+
+
+def _ordered_equipment(equipment):
+    """Return existing equipment in the fixed publication order."""
+    by_key = {item.get('key'): item for item in equipment}
+    return [by_key[key] for key, _ in _PUBLICATION_EQUIPMENT_ORDER if key in by_key]
+
+
+def _equipment_display_name(key):
+    return dict(_PUBLICATION_EQUIPMENT_ORDER).get(key, str(key))
+
+
+def _extract_kgs_clause(rule):
+    source = str(rule.get('source') or '')
+    match = re.search(r'clause\s+(.+)$', source, flags=re.IGNORECASE)
+    if match:
+        return match.group(1).strip()
+    if ',' in source:
+        return source.split(',')[-1].strip()
+    return str(rule.get('rule_id', ''))
+
+
+def _kgs_rule_unit(rule):
+    title = str(rule.get('title', '')).lower()
+    if 'angle' in title:
+        return '°'
+    if 'rebar diameter' in title:
+        return 'mm'
+    if 'capacity' in title:
+        return 'Nm³'
+    if any(token in title for token in (
+            'distance', 'height', 'thickness', 'spacing', 'backfill')):
+        return 'm'
+    return ''
+
+
+def _format_kgs_rule_value(value, rule):
+    """Add an unambiguous display unit without altering the rule value."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        unit = _kgs_rule_unit(rule)
+        formatted = _format_kgs_value(value)
+        return f'{formatted} {unit}'.rstrip()
+    return _format_kgs_value(value)
+
+
+def _format_scientific_value(value, precision=2):
+    value = float(value)
+    if value == 0.0:
+        return '0'
+    exponent = int(math.floor(math.log10(abs(value))))
+    mantissa = value / (10.0 ** exponent)
+    return rf'${mantissa:.{precision}f}\times10^{{{exponent}}}$'
+
+
 def generate_kgs_compliance_report(compliance, output_dir):
-    """KGS 조항별 판정결과를 결과창에 표시할 표 이미지로 저장한다."""
+    """Save the existing KGS rule results as a publication-ready table."""
+    _set_publication_rc()
     rules = compliance.get('rules', [])
     summary = compliance.get('summary', {})
     status = summary.get('overall_status', 'INCOMPLETE')
-    status_label = {"PASS": "적합", "FAIL": "부적합", "INCOMPLETE": "판정 미완료"}.get(status, status)
-    status_color = {"PASS": '#2E7D32', "FAIL": '#C62828', "INCOMPLETE": '#EF6C00'}.get(status, '#546E7A')
+    code = str(compliance.get('kgs_code', ''))
 
     rows = []
     for rule in rules:
-        source = str(rule.get('source') or '')
-        clause = source.split(',')[-1].strip().replace('clause ', '') if ',' in source else rule.get('rule_id', '')
-        title = '\n'.join(textwrap.wrap(str(rule.get('title', '')), width=34))
-        input_value = '\n'.join(textwrap.wrap(_format_kgs_value(rule.get('input_value')), width=24))
-        required = '\n'.join(textwrap.wrap(_format_kgs_value(rule.get('required_value')), width=24))
-        rows.append([clause, title, input_value, required, rule.get('status', 'N/A')])
+        title = '\n'.join(textwrap.wrap(str(rule.get('title', '')), width=43))
+        input_value = '\n'.join(textwrap.wrap(
+            _format_kgs_rule_value(rule.get('input_value'), rule), width=25))
+        required = '\n'.join(textwrap.wrap(
+            _format_kgs_rule_value(rule.get('required_value'), rule), width=25))
+        rows.append([
+            code, '\n'.join(textwrap.wrap(_extract_kgs_clause(rule), width=18)),
+            title, input_value, required,
+            str(rule.get('status', 'N/A')).upper(),
+        ])
 
-    height = max(6.0, 2.2 + len(rows) * 0.38)
-    fig, ax = plt.subplots(figsize=(15.5, height))
+    height = max(6.0, 1.65 + len(rows) * 0.48)
+    fig, ax = plt.subplots(figsize=(11.7, height))
     ax.axis('off')
-    fig.suptitle(
-        f"KGS {compliance.get('kgs_code', '')} 조항별 설치기준 판정",
-        fontsize=15, fontweight='bold', y=0.985)
     ax.text(
-        0.01, 1.015,
-        f"종합판정: {status_label}   |   적합 {summary.get('pass_count', 0)}   "
-        f"부적합 {summary.get('fail_count', 0)}   N/A {summary.get('not_applicable_count', 0)}",
-        transform=ax.transAxes, color=status_color, fontsize=11, fontweight='bold', va='bottom')
+        0.0, 0.995,
+        f'KGS {code}  |  Overall: {status}  |  '
+        f'PASS {summary.get("pass_count", 0)}  |  '
+        f'FAIL {summary.get("fail_count", 0)}  |  '
+        f'N/A {summary.get("not_applicable_count", 0)}',
+        transform=ax.transAxes, color='black', fontsize=9.2,
+        fontweight='bold', va='top')
     table = ax.table(
         cellText=rows,
-        colLabels=['적용 조항', '판정 항목', '입력값', '요구값', '결과'],
-        colWidths=[0.17, 0.31, 0.21, 0.21, 0.10],
-        cellLoc='left', colLoc='center', loc='upper center', bbox=[0.0, 0.03, 1.0, 0.94])
-    table.auto_set_font_size(False)
-    table.set_fontsize(8.3)
-    for (row, col), cell in table.get_celld().items():
-        cell.set_edgecolor('#B0BEC5')
-        if row == 0:
-            cell.set_facecolor('#455A64')
-            cell.get_text().set_color('white')
-            cell.get_text().set_weight('bold')
-        elif col == 4:
-            rule_status = rows[row - 1][4]
-            cell.set_facecolor({'PASS': '#E8F5E9', 'FAIL': '#FFEBEE', 'N/A': '#ECEFF1'}.get(rule_status, 'white'))
-            cell.get_text().set_color({'PASS': '#2E7D32', 'FAIL': '#C62828', 'N/A': '#546E7A'}.get(rule_status, '#212121'))
-            cell.get_text().set_weight('bold')
-        elif row % 2 == 0:
-            cell.set_facecolor('#F7F9FC')
-    ax.text(0.0, 0.0, 'N/A: 해당 노출대상이 없거나 판정에 필요한 입력값이 없음',
-            transform=ax.transAxes, fontsize=8.5, color='#546E7A', va='bottom')
-    out = os.path.join(output_dir, 'kr_kgs_compliance.png')
-    fig.savefig(out, bbox_inches='tight', facecolor='white')
-    plt.close(fig)
-    return out
+        colLabels=['Code', 'Clause', 'Requirement', 'Input value',
+                   'Required value', 'Result'],
+        colWidths=[0.07, 0.11, 0.31, 0.21, 0.21, 0.09],
+        cellLoc='left', colLoc='center', loc='upper center',
+        bbox=[0.0, 0.045, 1.0, 0.90])
+    table.set_fontsize(7.5)
+    statuses = [row[-1] for row in rows]
+    style_publication_table(table, result_col=5, statuses=statuses)
+    for row in range(1, len(rows) + 1):
+        table[(row, 0)].get_text().set_ha('center')
+        table[(row, 1)].get_text().set_ha('center')
+        table[(row, 5)].get_text().set_ha('center')
+    ax.text(0.0, 0.008,
+            'N/A: exposure target is absent or a required judgement input was not provided.',
+            transform=ax.transAxes, fontsize=7.6, color='black', va='bottom')
+    return save_publication_figure(
+        fig, output_dir, 'kr_kgs_compliance.png')
 
 matplotlib.rcParams.update({
     'font.family':        ['Malgun Gothic', 'DejaVu Sans'],
@@ -1722,6 +1888,90 @@ _KR_EQUIP_FP217 = [
 ]
 
 
+_KR_COMPONENT_FALLBACK_EQUIPMENT = {
+    # Components absent from the original four-equipment partition are
+    # assigned to the most closely related process equipment.  The mapping is
+    # explicit so GUI totals are never silently ignored.
+    'flange': 'storage',
+    'exchanger': 'storage',
+    'vaporizer': 'storage',
+    'arm': 'dispenser',
+    'extra1': 'compressor',
+    'extra2': 'dispenser',
+}
+
+
+def _allocate_equipment_component_counts(aggregate_counts):
+    """Partition station totals among equipment while preserving the total.
+
+    The existing Korean reference partition supplies the allocation weights.
+    Integer largest-remainder allocation keeps the GUI's station total exact
+    and reproduces the original reference case exactly.
+    """
+    from hyram.qra.kr_segment_risk import EQUIPMENT_DEFINITIONS
+
+    equipment_keys = [key for key, _label in _KR_EQUIP_FP216]
+    allocations = {key: {} for key in equipment_keys}
+    for category, raw_total in dict(aggregate_counts or {}).items():
+        total = max(0, int(math.ceil(float(raw_total or 0))))
+        weights = [
+            int(EQUIPMENT_DEFINITIONS[key]['component_counts'].get(category, 0))
+            for key in equipment_keys
+        ]
+        weight_total = sum(weights)
+        if weight_total <= 0:
+            target = _KR_COMPONENT_FALLBACK_EQUIPMENT.get(
+                category, 'dispenser')
+            for key in equipment_keys:
+                allocations[key][category] = total if key == target else 0
+            continue
+
+        exact = [total * weight / weight_total for weight in weights]
+        assigned = [int(math.floor(value)) for value in exact]
+        remainder = total - sum(assigned)
+        order = sorted(
+            range(len(equipment_keys)),
+            key=lambda idx: (exact[idx] - assigned[idx], -idx),
+            reverse=True,
+        )
+        for idx in order[:remainder]:
+            assigned[idx] += 1
+        for key, value in zip(equipment_keys, assigned):
+            allocations[key][category] = value
+    return allocations
+
+
+def _allocate_fault_tree_overrides(ft_overrides, equip_list, equipment_counts,
+                                   component_frequencies, failure_override=None):
+    """Allocate a station-level annual-frequency override by source weight."""
+    if not ft_overrides:
+        return None
+    equipment_keys = [key for key, _label in equip_list]
+    result = {key: [None] * len(ft_overrides) for key in equipment_keys}
+    frequencies = component_frequencies or {}
+    for leak_index, station_override in enumerate(ft_overrides):
+        if station_override is None:
+            continue
+        weights = []
+        for key in equipment_keys:
+            weight = 0.0
+            for category, quantity in equipment_counts[key].items():
+                per_component = frequencies.get(category)
+                if per_component is not None and leak_index < len(per_component):
+                    weight += int(quantity) * float(per_component[leak_index])
+            if (leak_index == len(ft_overrides) - 1 and key == 'vehicle'
+                    and failure_override is not None):
+                weight += float(getattr(failure_override, 'freq_failure', 0.0))
+            weights.append(weight)
+        weight_total = sum(weights)
+        if weight_total <= 0.0:
+            weights = [1.0] * len(equipment_keys)
+            weight_total = float(len(equipment_keys))
+        for key, weight in zip(equipment_keys, weights):
+            result[key][leak_index] = float(station_override) * weight / weight_total
+    return result
+
+
 def _explosion_frequency(qra_results):
     """HyRAM+ 이벤트트리의 Explosion 종료상태 연간빈도를 합산한다."""
     total = 0.0
@@ -1735,7 +1985,7 @@ def _explosion_frequency(qra_results):
 
 def _kr_run_equipment_set(equip_list, pressure_type, kgs_code, wall_x, wall_width,
                           wall_height, wall_sdof_spec, operating_inputs,
-                          kgs_site=None):
+                          kgs_site=None, wall_installed=True):
     """각 설비를 독립 누출원으로 보고 QRA→방호벽 폭발하중→SDOF 손상단계 산출.
 
     방호벽은 GUI 입력대로 각 누출원(설비)으로부터 wall_x 거리에 위치한다.
@@ -1748,6 +1998,21 @@ def _kr_run_equipment_set(equip_list, pressure_type, kgs_code, wall_x, wall_widt
     wall.update({'x': wx, 'y_min': -half_w, 'y_max': half_w, 'height': wall_height})
     # 방호벽 위치에 수신점을 직접 배치 → 과압을 벽에서 바로 읽음(거리보정 artifact 제거)
     wall_locs = [[wx, 0.0, 1.0]]
+    component_totals = operating_inputs.get('component_counts')
+    equipment_counts = (
+        _allocate_equipment_component_counts(component_totals)
+        if component_totals is not None else None
+    )
+    equipment_overrides = None
+    if equipment_counts is not None:
+        equipment_overrides = _allocate_fault_tree_overrides(
+            operating_inputs.get('ft_overrides'), equip_list,
+            equipment_counts, operating_inputs.get('component_frequencies'),
+            operating_inputs.get('failure_set_override'))
+    forwarded_inputs = {
+        key: value for key, value in operating_inputs.items()
+        if key not in ('component_counts', 'ft_overrides')
+    }
     design = {
         'locations': wall_locs,
         'occupant_counts': [1],
@@ -1756,14 +2021,21 @@ def _kr_run_equipment_set(equip_list, pressure_type, kgs_code, wall_x, wall_widt
         'capacity_nm3': site.get('capacity_nm3'),
         'processing_capacity_nm3': site.get('processing_capacity_nm3'),
         'distances': dict(site.get('distances', {})),
-        **operating_inputs,
+        **forwarded_inputs,
     }
     out = []
     for key, label in equip_list:
+        equipment_design = dict(design)
+        if equipment_counts is not None:
+            equipment_design['component_counts'] = equipment_counts[key]
+        if equipment_overrides is not None:
+            equipment_design['ft_overrides'] = equipment_overrides[key]
         res = run_kr_segment_analysis(
-            segment_key=key, station_type=pressure_type, design_variables=design,
+            segment_key=key, station_type=pressure_type,
+            design_variables=equipment_design,
             wall=wall, use_sdof=True,
-            wall_sdof_spec=wall_sdof_spec, verbose=False)
+            wall_sdof_spec=wall_sdof_spec, verbose=False,
+            calculate_structural_response=wall_installed)
         qra = res['hyRAM_results']
         leak_freqs = [lk['frequency'] for lk in qra['leak_results']]
         sdof = (res.get('structural_response') or {}).get('per_leak_sdof', [])
@@ -1802,6 +2074,8 @@ def generate_kr_segment_analysis(output_dir, wall_params=None, pressure_label='3
     pressure_type = '700bar' if str(pressure_label).startswith('700') else '350bar'
     kgs_site = dict(kgs_site or build_kgs_site_input(rel_params, wp))
     selected_code = str(kgs_site.get('kgs_code', 'FP216')).upper()
+    wall_installed = bool(
+        dict(kgs_site.get('wall', {})).get('installed', True))
     wall_sdof_spec = {
         'thickness_m': float(wp.get('thickness', 0.20)),
         'height_m':    float(wp.get('height', 2.0)),
@@ -1818,27 +2092,50 @@ def generate_kr_segment_analysis(output_dir, wall_params=None, pressure_label='3
         'pipe_inner_diam': _required_input(rel_params, 'pipe_d', '설비별 위험기여도'),
         'amb_temp': _required_input(rel_params, 'amb_t', '설비별 위험기여도'),
         'amb_pres': _required_input(rel_params, 'amb_p', '설비별 위험기여도'),
+        'rel_species': rel_params.get('rel_species', 'h2'),
+        'rel_phase': rel_params.get('rel_phase'),
         'rel_humid': _required_input(rel_params, 'rel_humid', '설비별 위험기여도'),
         'discharge_coeff': float(rel_params.get('discharge', 1.0)),
+        'detection_credit': float(rel_params.get('detection_credit', 0.9)),
+        'overp_method': rel_params.get('overp_method', 'bst'),
+        'tnt_factor': float(rel_params.get('tnt_factor', 0.03)),
+        'bst_flame_speed': float(rel_params.get('bst_flame_speed', 0.35)),
+        'ign_probs': rel_params.get('ign_probs'),
+        'probit_thermal_id': rel_params.get('probit_thermal_id', 'eise'),
+        'exposure_time': float(rel_params.get('exposure_time', 30.0)),
+        'probit_overp_id': rel_params.get('probit_overp_id', 'head'),
+        'nozzle_model': rel_params.get('nozzle_model', 'yuce'),
+        'rel_angle': float(rel_params.get('rel_angle', 0.0)),
+        'mass_flow_rates': rel_params.get('mass_flow_rates'),
+        'ft_overrides': rel_params.get('ft_overrides'),
+        'component_counts': rel_params.get('component_counts'),
+        'component_frequencies': rel_params.get('component_frequencies'),
+        'failure_set_override': rel_params.get('failure_set_override'),
     }
     # 제조식(FP216)=압축기 포함 4설비, 저장식(FP217)=압축기 제외 3설비
     fp216 = _kr_run_equipment_set(
         _KR_EQUIP_FP216, pressure_type, 'FP216', wall_x, wall_w, wall_h,
-        wall_sdof_spec, operating_inputs, {**kgs_site, 'kgs_code': 'FP216'})
+        wall_sdof_spec, operating_inputs, {**kgs_site, 'kgs_code': 'FP216'},
+        wall_installed=wall_installed)
     fp217 = _kr_run_equipment_set(
         _KR_EQUIP_FP217, pressure_type, 'FP217', wall_x, wall_w, wall_h,
-        wall_sdof_spec, operating_inputs, {**kgs_site, 'kgs_code': 'FP217'})
+        wall_sdof_spec, operating_inputs, {**kgs_site, 'kgs_code': 'FP217'},
+        wall_installed=wall_installed)
     selected = fp217 if selected_code == 'FP217' else fp216
     Ru = selected[0]['Ru_kpa'] if selected else 29.9
     paths = {}
     paths['segment_contribution'] = _kr_plot_segment_contribution(
-        selected, Ru, output_dir, wall_sdof_spec, wall_x, selected_code)
-    paths['fp_comparison'] = _kr_plot_fp_comparison(fp216, fp217, Ru, output_dir)
-    paths['equipment_structural_results'] = _kr_plot_equipment_structural_table(
-        selected, output_dir, selected_code, wall_x)
+        selected, Ru, output_dir, wall_sdof_spec, wall_x, selected_code,
+        wall_installed=wall_installed)
+    paths['fp_comparison'] = _kr_plot_fp_comparison(
+        fp216, fp217, Ru, output_dir, wall_installed=wall_installed)
+    paths['equipment_structural_results'] = None
     paths['wall_structural_sensitivity'] = None
     paths['wall_structural_sensitivity_data'] = None
-    if selected:
+    if wall_installed:
+        paths['equipment_structural_results'] = _kr_plot_equipment_structural_table(
+            selected, output_dir, selected_code, wall_x)
+    if wall_installed and selected:
         reference = max(selected, key=lambda item: item['explosion_freq'])
         sensitivity_path, sensitivity_data = _kr_structural_sensitivity(
             output_dir, reference, pressure_type, selected_code, wall_x,
@@ -1853,131 +2150,110 @@ def generate_kr_segment_analysis(output_dir, wall_params=None, pressure_label='3
 
 
 def _kr_plot_segment_contribution(equipment, Ru, output_dir, spec, wall_x=100.0,
-                                  kgs_code='FP216'):
-    labels = [item['plot_label'] for item in equipment]
-    leak_freqs = [item['total_freq'] for item in equipment]
-    explosion_freqs = [item['explosion_freq'] for item in equipment]
-    p0s = [item['reflected_overp_kpa'] for item in equipment]
-    thetas = [item['theta_max'] for item in equipment]
-    stages = [item['stage'] for item in equipment]
+                                  kgs_code='FP216', wall_installed=True):
+    """Plot frequency contributions and damage in physically separate panels."""
+    _set_publication_rc()
+    equipment = _ordered_equipment(equipment)
+    labels = [_equipment_display_name(item['key']) for item in equipment]
+    leak_freqs = [float(item['total_freq']) for item in equipment]
+    explosion_freqs = [float(item['explosion_freq']) for item in equipment]
     leak_total = sum(leak_freqs) or 1.0
     explosion_total = sum(explosion_freqs) or 1.0
-    x = np.arange(len(labels))
-    fig, axes = plt.subplots(2, 2, figsize=(14.5, 8.6))
-    fig.suptitle(
-        f'KGS {kgs_code} 설비별 누출·폭발빈도 기여도와 방호벽 손상 판정  '
-        f'(방호벽 {wall_x:.0f} m, t={spec["thickness_m"]:.2f} m, '
-        f'fc={spec["fc_mpa"]:.0f} MPa, ρ={spec["rho_pct"]:.2f} %)',
-        fontsize=12, fontweight='bold', color=_CL_INK, y=0.995)
+    leak_pct = [value / leak_total * 100.0 for value in leak_freqs]
+    explosion_pct = [value / explosion_total * 100.0 for value in explosion_freqs]
+    y = np.arange(len(labels), dtype=float)
 
-    ax = axes[0, 0]
-    bars = ax.bar(x, leak_freqs, color=_CL_BLUE, alpha=0.88, width=0.6, edgecolor='white')
-    if any(value > 0 for value in leak_freqs):
-        ax.set_yscale('log')
-    for bar, value in zip(bars, leak_freqs):
-        if value > 0:
-            ax.text(bar.get_x() + bar.get_width() / 2, value * 1.16,
-                    f'{value/leak_total*100:.1f}%', ha='center', va='bottom',
-                    fontsize=9.5, fontweight='bold', color=_CL_INK)
-    ax.set_title('(a) 누출빈도 기여도', fontsize=10.5, fontweight='bold', color=_CL_INK)
-    ax.set_ylabel('누출빈도 (회/년)', fontsize=9.5)
-    ax.set_xticks(x); ax.set_xticklabels(labels, fontsize=9)
+    fig = plt.figure(figsize=(10.8, 4.3))
+    layout = fig.add_gridspec(1, 2, width_ratios=[2.15, 1.0], wspace=0.28)
+    risk_ax = fig.add_subplot(layout[0, 0])
+    damage_ax = fig.add_subplot(layout[0, 1])
 
-    ax = axes[0, 1]
-    bars = ax.bar(x, explosion_freqs, color=_CL_ORANGE, alpha=0.88, width=0.6, edgecolor='white')
-    if any(value > 0 for value in explosion_freqs):
-        ax.set_yscale('log')
-    for bar, value in zip(bars, explosion_freqs):
-        if value > 0:
-            ax.text(bar.get_x() + bar.get_width() / 2, value * 1.16,
-                    f'{value/explosion_total*100:.1f}%', ha='center', va='bottom',
-                    fontsize=9.5, fontweight='bold', color=_CL_INK)
-    ax.set_title('(b) 폭발빈도 기여도', fontsize=10.5, fontweight='bold', color=_CL_INK)
-    ax.set_ylabel('폭발빈도 (회/년)', fontsize=9.5)
-    ax.set_xticks(x); ax.set_xticklabels(labels, fontsize=9)
+    risk_ax.hlines(y - 0.12, 0.0, leak_pct, colors='black', linewidth=0.8)
+    risk_ax.hlines(y + 0.12, 0.0, explosion_pct, colors='#666666',
+                   linewidth=0.8, linestyles='--')
+    risk_ax.plot(leak_pct, y - 0.12, linestyle='None', marker='o',
+                 markersize=5.2, markerfacecolor='black', markeredgecolor='black',
+                 label='Leak frequency contribution')
+    risk_ax.plot(explosion_pct, y + 0.12, linestyle='None', marker='s',
+                 markersize=5.0, markerfacecolor='white', markeredgecolor='black',
+                 label='Explosion frequency contribution')
+    for ypos, leak_value, explosion_value in zip(y, leak_pct, explosion_pct):
+        risk_ax.text(min(leak_value + 1.2, 103.5), ypos - 0.12,
+                     f'{leak_value:.1f}%', va='center', ha='left', fontsize=7.7)
+        risk_ax.text(min(explosion_value + 1.2, 103.5), ypos + 0.12,
+                     f'{explosion_value:.1f}%', va='center', ha='left', fontsize=7.7)
+    risk_ax.set_yticks(y)
+    risk_ax.set_yticklabels(labels)
+    risk_ax.invert_yaxis()
+    risk_ax.set_xlabel('Contribution (%)')
+    risk_ax.set_title('(a) Equipment risk contribution', fontsize=9.5,
+                      fontweight='bold', pad=7)
+    format_percentage_axis(risk_ax)
+    apply_publication_style(risk_ax)
+    risk_ax.legend(loc='lower right', frameon=False, fontsize=7.7)
 
-    ax = axes[1, 0]
-    colors = [_KR_SEG_STAGE_COLOR.get(stage, _CL_MUTED) for stage in stages]
-    bars = ax.bar(x, p0s, color=colors, alpha=0.9, width=0.6, edgecolor='white')
-    pmax = max(p0s + [1.0])
-    for bar, value, item in zip(bars, p0s, equipment):
-        ax.text(bar.get_x() + bar.get_width() / 2, value + pmax * 0.02,
-                f"{value:.1f}\n{item['kr_state']}", ha='center', va='bottom',
-                fontsize=8.5, fontweight='bold', color=_CL_INK)
-    ax.set_ylim(0, pmax * 1.30)
-    ax.set_title('(c) 방호벽 전면 반사과압 (100 % 누출)', fontsize=10.5, fontweight='bold', color=_CL_INK)
-    ax.set_ylabel('최대 반사과압 (kPa)', fontsize=9.5)
-    ax.set_xticks(x); ax.set_xticklabels(labels, fontsize=9)
-
-    ax = axes[1, 1]
-    theta_plot = [min(value, 5.0) for value in thetas]
-    bars = ax.bar(x, theta_plot, color=colors, alpha=0.9, width=0.6, edgecolor='white')
-    ax.axhline(2.0, color=_CL_ORANGE, ls='-.', lw=1.4, label='부분파괴 2°')
-    ax.axhline(5.0, color=_CL_RISK, ls='-', lw=1.5, label='붕괴기준 5°')
-    for bar, raw_value, item in zip(bars, thetas, equipment):
-        value_text = '>5.00' if raw_value >= 5.0 else f'{raw_value:.2f}'
-        ax.text(bar.get_x() + bar.get_width() / 2, min(raw_value, 5.0) + 0.10,
-                f"{value_text}°\n{item['kr_state']}", ha='center', va='bottom',
-                fontsize=8.5, fontweight='bold', color=_CL_INK)
-    ax.set_title('(d) 캔틸레버 등가 회전각 및 손상단계', fontsize=10.5, fontweight='bold', color=_CL_INK)
-    ax.set_ylabel('등가 회전각 θ (°)', fontsize=9.5)
-    ax.set_xticks(x); ax.set_xticklabels(labels, fontsize=9)
-    ax.set_ylim(0, 5.8)
-    ax.legend(fontsize=8.5, loc='upper right')
-    fig.tight_layout(rect=[0, 0, 1, 0.965])
-    out = os.path.join(output_dir, 'kr_segment_contribution.png')
-    fig.savefig(out, bbox_inches='tight', facecolor='white'); plt.close(fig)
-    return out
+    damage_ax.axis('off')
+    damage_ax.set_title('(b) Barrier structural damage', fontsize=9.5,
+                        fontweight='bold', pad=7)
+    damage_rows = [
+        [label, (str(item.get('kr_state', 'N/A')) if wall_installed else 'N/A')]
+        for label, item in zip(labels, equipment)
+    ]
+    damage_table = damage_ax.table(
+        cellText=damage_rows, colLabels=['Equipment', 'Damage state'],
+        colWidths=[0.47, 0.53], cellLoc='center', colLoc='center',
+        bbox=[0.0, 0.18, 1.0, 0.64])
+    damage_table.set_fontsize(8.0)
+    style_publication_table(damage_table)
+    note = (
+        f'KGS {kgs_code}; wall distance = {wall_x:g} m; '
+        f't = {spec["thickness_m"]:.2f} m'
+        if wall_installed else f'KGS {kgs_code}; barrier not installed')
+    fig.text(0.5, 0.02, note, ha='center', va='bottom', fontsize=8.0)
+    fig.subplots_adjust(left=0.12, right=0.99, top=0.90, bottom=0.15)
+    return save_publication_figure(
+        fig, output_dir, 'kr_segment_contribution.png')
 
 
 def _kr_plot_equipment_structural_table(equipment, output_dir, kgs_code, wall_x):
     """설비별 100 % 누출의 반사하중과 공식 구조응답을 표로 제시한다."""
+    _set_publication_rc()
+    equipment = _ordered_equipment(equipment)
     columns = [
-        '설비', '입사과압\n(kPa)', '반사과압\n(kPa)', '반사임펄스\n(kPa·ms)',
-        '최대변위\n(mm)', '회전각\n(°)', '손상 판정',
+        'Equipment', 'Incident overpressure\n(kPa)',
+        'Reflected overpressure\n(kPa)', 'Reflected impulse\n(kPa·ms)',
+        'Maximum displacement\n(mm)', 'Rotation angle\n(°)', 'Damage state',
     ]
     rows = []
     for item in equipment:
-        theta_text = '>5.000' if item['theta_max'] >= 5.0 else f"{item['theta_max']:.3f}"
+        theta_text = '>5.00' if item['theta_max'] >= 5.0 else f"{item['theta_max']:.2f}"
         rows.append([
-            item['label'], f"{item['incident_overp_kpa']:.1f}",
+            _equipment_display_name(item['key']),
+            f"{item['incident_overp_kpa']:.1f}",
             f"{item['reflected_overp_kpa']:.1f}",
             f"{item['reflected_impulse_kpa_ms']:.1f}",
             f"{item['displacement_mm']:.2f}", theta_text, item['kr_state'],
         ])
 
-    fig_h = max(3.0, 1.6 + 0.62 * len(rows))
-    fig, ax = plt.subplots(figsize=(14.5, fig_h))
+    fig_h = max(3.1, 1.55 + 0.55 * len(rows))
+    fig, ax = plt.subplots(figsize=(11.7, fig_h))
     ax.axis('off')
-    ax.set_title(
-        f'KGS {kgs_code} 설비별 방호벽 구조응답 결과 '
-        f'(전단면 누출, 이격거리 {wall_x:g} m, 하부 고정-상부 자유 캔틸레버)',
-        fontsize=12, fontweight='bold', color=_CL_INK, pad=16)
+    ax.text(0.0, 0.98,
+            f'KGS {kgs_code}; full-bore release; wall distance = {wall_x:g} m; '
+            'fixed-base/free-top cantilever',
+            transform=ax.transAxes, ha='left', va='top', fontsize=8.5)
     table = ax.table(cellText=rows, colLabels=columns, cellLoc='center',
-                     colLoc='center', loc='center',
-                     colWidths=[0.12, 0.12, 0.12, 0.15, 0.12, 0.10, 0.20])
-    table.auto_set_font_size(False)
-    table.set_fontsize(9.5)
-    table.scale(1.0, 1.75)
-    for (row, col), cell in table.get_celld().items():
-        cell.set_edgecolor('#cbd5e1')
-        if row == 0:
-            cell.set_facecolor('#e2e8f0')
-            cell.set_text_props(weight='bold', color=_CL_INK)
-        elif col == 6:
-            stage = equipment[row - 1]['stage']
-            cell.set_facecolor(_KR_SEG_STAGE_COLOR.get(stage, '#f8fafc'))
-            cell.set_text_props(color='white', weight='bold')
-        else:
-            cell.set_facecolor('#f8fafc' if row % 2 else 'white')
-    ax.text(0.5, 0.03,
-            '반사과압과 반사임펄스를 Newmark-β 탄소성 SDOF 모델에 입력하였다. '
-            '붕괴기준을 초과한 회전각은 >5°로 표시하였다.',
-            transform=ax.transAxes, ha='center', va='bottom', fontsize=9, color=_CL_MUTED)
-    out = os.path.join(output_dir, 'kr_equipment_structural_results.png')
-    fig.savefig(out, bbox_inches='tight', facecolor='white')
-    plt.close(fig)
-    return out
+                     colLoc='center', loc='center', bbox=[0.0, 0.20, 1.0, 0.63],
+                     colWidths=[0.12, 0.14, 0.14, 0.15, 0.14, 0.11, 0.20])
+    table.set_fontsize(7.8)
+    style_publication_table(
+        table, result_col=6, statuses=[item['stage'] for item in equipment])
+    ax.text(0.5, 0.055,
+            'Display rounding only. Rotation angles exceeding the 5° collapse '
+            'criterion are shown as >5.00°; internal values are unchanged.',
+            transform=ax.transAxes, ha='center', va='bottom', fontsize=7.8)
+    return save_publication_figure(
+        fig, output_dir, 'kr_equipment_structural_results.png')
 
 
 def _kr_structural_sensitivity(output_dir, reference_item, pressure_type,
@@ -1995,6 +2271,33 @@ def _kr_structural_sensitivity(output_dir, reference_item, pressure_type,
     wall.update({'x': float(wall_x), 'y_min': -half_w, 'y_max': half_w,
                  'height': float(wall_height)})
     distance_locations = [[value, 0.0, 1.0] for value in distance_values]
+    # The sensitivity run represents the selected reference equipment, so use
+    # the same equipment-level share of the GUI station totals as the main
+    # structural-result run.  Passing the station total here would silently
+    # give one equipment every component and every fault-tree override.
+    component_totals = operating_inputs.get('component_counts')
+    forwarded_inputs = {
+        key: value for key, value in operating_inputs.items()
+        if key not in ('component_counts', 'ft_overrides')
+    }
+    if component_totals is not None:
+        equipment_counts = _allocate_equipment_component_counts(
+            component_totals)
+        reference_key = reference_item['key']
+        forwarded_inputs['component_counts'] = equipment_counts[reference_key]
+        equipment_list = (
+            _KR_EQUIP_FP217 if str(kgs_code).upper() == 'FP217'
+            else _KR_EQUIP_FP216
+        )
+        equipment_overrides = _allocate_fault_tree_overrides(
+            operating_inputs.get('ft_overrides'), equipment_list,
+            equipment_counts, operating_inputs.get('component_frequencies'),
+            operating_inputs.get('failure_set_override'))
+        if equipment_overrides is not None:
+            forwarded_inputs['ft_overrides'] = equipment_overrides[reference_key]
+    elif operating_inputs.get('ft_overrides') is not None:
+        # Backward-compatible path for callers without GUI component totals.
+        forwarded_inputs['ft_overrides'] = operating_inputs['ft_overrides']
     design = {
         'locations': distance_locations,
         'occupant_counts': [1] * len(distance_values),
@@ -2003,7 +2306,7 @@ def _kr_structural_sensitivity(output_dir, reference_item, pressure_type,
         'capacity_nm3': (kgs_site or {}).get('capacity_nm3'),
         'processing_capacity_nm3': (kgs_site or {}).get('processing_capacity_nm3'),
         'distances': dict((kgs_site or {}).get('distances', {})),
-        **operating_inputs,
+        **forwarded_inputs,
     }
     distance_result = run_kr_segment_analysis(
         segment_key=reference_item['key'], station_type=pressure_type,
@@ -2050,38 +2353,42 @@ def _kr_structural_sensitivity(output_dir, reference_item, pressure_type,
         rho_cases.append({'value': value,
                           **evaluate(base_overp_pa, base_impulse_pas, spec)})
 
+    _set_publication_rc()
     datasets = [
-        ('이격거리 (m)', distance_cases),
-        ('벽체 두께 (m)', thickness_cases),
-        ('인장철근비 ρ (%)', rho_cases),
+        ('(a) Distance sensitivity', 'Distance (m)', distance_cases, 1.0),
+        ('(b) Wall thickness sensitivity', 'Wall thickness (mm)',
+         thickness_cases, 1000.0),
+        ('(c) Reinforcement-ratio sensitivity',
+         'Reinforcement ratio, ρ (%)', rho_cases, 1.0),
     ]
-    fig, axes = plt.subplots(1, 3, figsize=(15.0, 4.8))
-    for ax, (xlabel, cases) in zip(axes, datasets):
-        xs = [case['value'] for case in cases]
-        raw_theta = [case['theta_deg'] for case in cases]
-        ys = [min(value, 5.0) for value in raw_theta]
-        colors = [_KR_SEG_STAGE_COLOR.get(case['stage'], _CL_MUTED) for case in cases]
-        ax.plot(xs, ys, color=_CL_BLUE, lw=1.8, marker='o', zorder=2)
-        ax.scatter(xs, ys, c=colors, s=45, zorder=3, edgecolors='white', linewidths=0.6)
-        ax.axhline(2.0, color=_CL_ORANGE, ls='-.', lw=1.2, label='부분파괴 2°')
-        ax.axhline(5.0, color=_CL_RISK, ls='-', lw=1.3, label='붕괴기준 5°')
+    fig, axes = plt.subplots(1, 3, figsize=(11.7, 4.1))
+    for ax, (panel_title, xlabel, cases, x_scale) in zip(axes, datasets):
+        xs = [float(case['value']) * x_scale for case in cases]
+        theta_values = [float(case['theta_deg']) for case in cases]
+        ax.plot(xs, theta_values, color='black', linewidth=1.0,
+                linestyle='-', marker='o', markersize=4.3,
+                markerfacecolor='white', markeredgecolor='black',
+                label='Rotation angle')
+        ax.axhline(2.0, color='#555555', linestyle='-.', linewidth=0.9,
+                   label='Partial damage criterion (2°)')
+        ax.axhline(5.0, color='black', linestyle='--', linewidth=0.9,
+                   label='Collapse criterion (5°)')
+        ax.set_title(panel_title, fontsize=9.3, fontweight='bold', pad=7)
         ax.set_xlabel(xlabel)
-        ax.set_ylabel('등가 회전각 θ (°)')
-        ax.set_ylim(0, 5.6)
-        ax.grid(True, alpha=0.25)
-        for x_value, y_value, raw_value in zip(xs, ys, raw_theta):
-            label = '>5' if raw_value >= 5.0 else f'{raw_value:.2f}'
-            ax.annotate(label, (x_value, y_value), xytext=(0, 6),
-                        textcoords='offset points', ha='center', fontsize=7.5)
-    axes[0].legend(fontsize=8, loc='best')
-    fig.suptitle(
-        f'방호벽 구조응답 민감도 — {reference_item["label"]} 전단면 누출 '
-        f'(KGS {kgs_code}, 하부 고정-상부 자유 캔틸레버)',
-        fontsize=12, fontweight='bold', color=_CL_INK)
-    fig.tight_layout(rect=[0, 0, 1, 0.94])
-    out = os.path.join(output_dir, 'kr_wall_structural_sensitivity.png')
-    fig.savefig(out, bbox_inches='tight', facecolor='white')
-    plt.close(fig)
+        ax.set_ylabel('Rotation angle, θ (°)')
+        ax.margins(x=0.06, y=0.10)
+        apply_publication_style(ax)
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc='lower center', ncol=3, frameon=False,
+               fontsize=7.6, bbox_to_anchor=(0.5, 0.01))
+    fig.text(0.5, 0.985,
+             f'{_equipment_display_name(reference_item["key"])} full-bore '
+             f'release; KGS {kgs_code}; fixed-base/free-top cantilever',
+             ha='center', va='top', fontsize=8.1)
+    fig.subplots_adjust(left=0.075, right=0.99, top=0.88, bottom=0.24,
+                        wspace=0.34)
+    out = save_publication_figure(
+        fig, output_dir, 'kr_wall_structural_sensitivity.png')
     return out, {
         'reference_equipment': reference_item['key'],
         'boundary_condition': 'fixed_base_free_top_cantilever',
@@ -2091,10 +2398,11 @@ def _kr_structural_sensitivity(output_dir, reference_item, pressure_type,
     }
 
 
-def _kr_plot_fp_comparison(fp216, fp217, Ru, output_dir):
-    # 4개 설비 순서(압축기·저장탱크·디스펜서·차량). FP217은 압축기 없음.
-    order = ['compressor', 'storage', 'dispenser', 'vehicle']
-    segs = ['압축기', '저장탱크', '디스펜서', '차량\n(충전)']
+def _kr_plot_fp_comparison(fp216, fp217, Ru, output_dir, wall_installed=True):
+    """Compare four unlike quantities in four independent-axis panels."""
+    _set_publication_rc()
+    order = [key for key, _ in _PUBLICATION_EQUIPMENT_ORDER]
+    segs = [label for _, label in _PUBLICATION_EQUIPMENT_ORDER]
     f216_map = {s['key']: s for s in fp216}
     f217_map = {s['key']: s for s in fp217}
     f216 = [f216_map.get(k, {}).get('total_freq', 0.0) for k in order]
@@ -2103,48 +2411,90 @@ def _kr_plot_fp_comparison(fp216, fp217, Ru, output_dir):
     e217 = [f217_map.get(k, {}).get('explosion_freq', 0.0) for k in order]
     p216 = [f216_map.get(k, {}).get('reflected_overp_kpa', 0.0) for k in order]
     p217 = [f217_map.get(k, {}).get('reflected_overp_kpa', 0.0) for k in order]
-    m216 = [min(f216_map.get(k, {}).get('theta_max', 0.0), 5.0) for k in order]
-    m217 = [min(f217_map.get(k, {}).get('theta_max', 0.0), 5.0) for k in order]
-    x = np.arange(len(order)); w = 0.38
-    tot216 = sum(f216); tot217 = sum(f217) or 1.0
-    fig, axes = plt.subplots(2, 2, figsize=(14.5, 8.6))
-    fig.suptitle(
-        f'KGS FP216 (제조식) vs FP217 (저장식) 설비별 비교   '
-        f'[총 누출빈도 FP216 = FP217의 {tot216/tot217:.2f}배 · 압축기 부재]',
-        fontsize=12, fontweight='bold', color=_CL_INK, y=0.995)
+    m216 = [f216_map.get(k, {}).get('theta_max', 0.0) for k in order]
+    m217 = [f217_map.get(k, {}).get('theta_max', 0.0) for k in order]
+    x = np.arange(len(order), dtype=float)
+    width = 0.36
+    fig, axes = plt.subplots(2, 2, figsize=(11.7, 7.1))
+
+    def grouped_bars(ax, values216, values217):
+        bars216 = ax.bar(x - width / 2, values216, width,
+                         label='FP216 (manufacturing)', facecolor='black',
+                         edgecolor='black', linewidth=0.7)
+        bars217 = ax.bar(x + width / 2, values217, width,
+                         label='FP217 (storage)', facecolor='white',
+                         edgecolor='black', linewidth=0.7, hatch='////')
+        ax.set_xticks(x)
+        ax.set_xticklabels(segs, rotation=0)
+        apply_publication_style(ax)
+        return bars216, bars217
+
+    def set_log_frequency_axis(ax, values):
+        positive = [float(value) for value in values if float(value) > 0.0]
+        if positive:
+            ax.set_yscale('log')
+            ax.set_ylim(min(positive) * 0.45, max(positive) * 2.8)
+            format_scientific_axis(ax, logarithmic=True)
+
     ax = axes[0, 0]
-    ax.bar(x - w / 2, f216, w, label='FP216 (제조식)', color=_CL_BLUE, alpha=0.88, edgecolor='white')
-    ax.bar(x + w / 2, f217, w, label='FP217 (저장식)', color=_CL_ORANGE, alpha=0.88, edgecolor='white')
-    ax.set_yscale('log'); ax.set_title('(a) 설비별 누출빈도', fontsize=10.5, fontweight='bold', color=_CL_INK)
-    ax.set_ylabel('누출빈도 (회/년)', fontsize=9.5); ax.set_xticks(x); ax.set_xticklabels(segs, fontsize=8.5)
-    ax.legend(fontsize=8.5)
+    series_bars = grouped_bars(ax, f216, f217)
+    set_log_frequency_axis(ax, f216 + f217)
+    ax.set_title('(a) Leak frequency', fontsize=9.5, fontweight='bold', pad=7)
+    ax.set_ylabel('Leak frequency (/yr)')
+
     ax = axes[0, 1]
-    ax.bar(x - w / 2, e216, w, label='FP216 (제조식)', color=_CL_BLUE, alpha=0.88, edgecolor='white')
-    ax.bar(x + w / 2, e217, w, label='FP217 (저장식)', color=_CL_ORANGE, alpha=0.88, edgecolor='white')
-    if any(value > 0 for value in e216 + e217):
-        ax.set_yscale('log')
-    ax.set_title('(b) 설비별 폭발빈도', fontsize=10.5, fontweight='bold', color=_CL_INK)
-    ax.set_ylabel('폭발빈도 (회/년)', fontsize=9.5); ax.set_xticks(x); ax.set_xticklabels(segs, fontsize=8.5)
-    ax.legend(fontsize=8.5)
+    grouped_bars(ax, e216, e217)
+    set_log_frequency_axis(ax, e216 + e217)
+    ax.set_title('(b) Explosion frequency', fontsize=9.5,
+                 fontweight='bold', pad=7)
+    ax.set_ylabel('Explosion frequency (/yr)')
+
     ax = axes[1, 0]
-    ax.bar(x - w / 2, p216, w, label='FP216', color=_CL_BLUE, alpha=0.88, edgecolor='white')
-    ax.bar(x + w / 2, p217, w, label='FP217', color=_CL_ORANGE, alpha=0.88, edgecolor='white')
-    ax.set_title('(c) 방호벽 전면 반사과압', fontsize=10.5, fontweight='bold', color=_CL_INK)
-    ax.set_ylabel('최대 반사과압 (kPa)', fontsize=9.5); ax.set_xticks(x); ax.set_xticklabels(segs, fontsize=8.5)
-    ax.legend(fontsize=8.5)
+    ax.set_title('(c) Reflected overpressure', fontsize=9.5,
+                 fontweight='bold', pad=7)
+    ax.set_ylabel('Reflected overpressure (kPa)')
+    if wall_installed:
+        grouped_bars(ax, p216, p217)
+    else:
+        ax.set_xticks(x)
+        ax.set_xticklabels(segs)
+        apply_publication_style(ax)
+        ax.text(0.5, 0.5, 'N/A — barrier not installed', transform=ax.transAxes,
+                ha='center', va='center', fontsize=9)
+
     ax = axes[1, 1]
-    ax.bar(x - w / 2, m216, w, label='FP216', color=_CL_BLUE, alpha=0.88, edgecolor='white')
-    ax.bar(x + w / 2, m217, w, label='FP217', color=_CL_ORANGE, alpha=0.88, edgecolor='white')
-    ax.axhline(2.0, color=_CL_ORANGE, ls='-.', lw=1.4, label='부분파괴 2°')
-    ax.axhline(5.0, color=_CL_RISK, ls='-', lw=1.5, label='붕괴기준 5°')
-    ax.set_title('(d) 캔틸레버 등가 회전각', fontsize=10.5, fontweight='bold', color=_CL_INK)
-    ax.set_ylabel('등가 회전각 θ (°)', fontsize=9.5); ax.set_xticks(x); ax.set_xticklabels(segs, fontsize=8.5)
-    ax.set_ylim(0, 5.8)
-    ax.legend(fontsize=8.5)
-    fig.tight_layout(rect=[0, 0, 1, 0.965])
-    out = os.path.join(output_dir, 'kr_fp216_fp217.png')
-    fig.savefig(out, bbox_inches='tight', facecolor='white'); plt.close(fig)
-    return out
+    ax.set_title('(d) Rotation angle', fontsize=9.5, fontweight='bold', pad=7)
+    ax.set_ylabel('Rotation angle (°)')
+    if wall_installed:
+        grouped_bars(ax, m216, m217)
+        ax.axhline(2.0, color='#555555', linestyle='-.', linewidth=0.9,
+                   label='Partial damage criterion (2°)')
+        ax.axhline(5.0, color='black', linestyle='--', linewidth=0.9,
+                   label='Collapse criterion (5°)')
+    else:
+        ax.set_xticks(x)
+        ax.set_xticklabels(segs)
+        apply_publication_style(ax)
+        ax.text(0.5, 0.5, 'N/A — barrier not installed', transform=ax.transAxes,
+                ha='center', va='center', fontsize=9)
+
+    fig.legend([series_bars[0][0], series_bars[1][0]],
+               ['FP216 (manufacturing)', 'FP217 (storage)'],
+               loc='upper center', ncol=2, frameon=False, fontsize=7.8,
+               bbox_to_anchor=(0.5, 0.995))
+    if wall_installed:
+        threshold_handles = [
+            Line2D([0], [0], color='#555555', linestyle='-.', linewidth=0.9),
+            Line2D([0], [0], color='black', linestyle='--', linewidth=0.9),
+        ]
+        fig.legend(threshold_handles,
+                   ['Partial damage criterion (2°)', 'Collapse criterion (5°)'],
+                   loc='lower center', ncol=2, frameon=False, fontsize=7.5,
+                   bbox_to_anchor=(0.5, 0.002))
+    fig.subplots_adjust(left=0.085, right=0.99, top=0.91, bottom=0.13,
+                        hspace=0.36, wspace=0.28)
+    return save_publication_figure(
+        fig, output_dir, 'kr_fp216_fp217.png')
 
 
 # ══════════════════════════════════════════════════════════════
@@ -2185,13 +2535,9 @@ def generate_all_kr_plots(analysis_dict, locations, output_dir, rel_params=None)
                 pos_overps if pos_overps.size > 0 else None, loc_x, i)
         overp_radii.append(or_)
 
-    try:
-        paths['concentric'] = _plot_concentric(
-            thermal_radii, overp_radii, leak_freqs, locations, loc_x,
-            output_dir, pressure_label=pressure_label)
-    except Exception as e:
-        log.warning(f'동심원도 실패: {e}')
-        paths['concentric'] = None
+    # 논문 방법론/검증 결과에 사용하지 않는 장식성 위험구역 이미지는
+    # 결과 폴더에도 남지 않도록 생성 단계부터 건너뛴다.
+    paths['concentric'] = None
 
     # 제트화염 비교도 — 결과 화면에서 제거됨 (생성 건너뜀)
     paths['flame_comparison'] = None
@@ -2209,13 +2555,8 @@ def generate_all_kr_plots(analysis_dict, locations, output_dir, rel_params=None)
             'leak_source':         rel_params.get('leak_source',         'dispenser'),
         }
 
-    try:
-        paths['station_layout'] = generate_station_layout(
-            thermal_radii, overp_radii, output_dir, pressure_label=pressure_label,
-            station_params=station_params)
-    except Exception as e:
-        log.warning(f'평면도 실패: {e}')
-        paths['station_layout'] = None
+    # 통합 배치 위험영역 그림은 논문 재현 결과에서 사용하지 않는다.
+    paths['station_layout'] = None
 
     # 화염 윤곽도 — 결과 화면에서 제거됨 (생성 건너뜀)
     paths['flame_contour'] = None
@@ -2254,27 +2595,16 @@ def generate_all_kr_plots(analysis_dict, locations, output_dir, rel_params=None)
         log.warning(f'KGS 조항별 판정표 생성 실패: {e}')
         paths['kgs_compliance'] = None
 
-    try:
-        paths['blast_overpressure_scenario'] = generate_blast_overpressure_scenario(
-            thermal_radii, overp_radii, leak_freqs, output_dir,
-            wall_params=wall_params, pressure_label=pressure_label)
-    except Exception as e:
-        log.warning(f'폭발 과압 시나리오 실패: {e}')
-        paths['blast_overpressure_scenario'] = None
+    # 누출크기별 과압 영향반경 대시보드는 결과 화면/폴더에서 제거한다.
+    paths['blast_overpressure_scenario'] = None
 
     # 과압 임계값과 도식적 손상형상을 사용하던 구형 구조결과는 제거하였다.
     paths['blast_wall_destruction'] = None
     paths['blast_explosion_wall_scenario'] = None
 
-    try:
-        paths['extreme_explosion_scenarios'] = generate_extreme_explosion_scenarios(
-            output_dir, wall_params=wall_params, pressure_label=pressure_label,
-            rel_params=rel_params, station_params=station_params)
-    except Exception as e:
-        import traceback
-        log.warning(f'극한 폭발 시나리오 실패: {e}\n{traceback.format_exc()}')
-        print(f'[KR-VIZ] 극한 폭발 시나리오 실패: {e}\n{traceback.format_exc()}')
-        paths['extreme_explosion_scenarios'] = None
+    # BLEVE/탱크파열/밀폐공간 누적의 극한 시나리오 그림은 본 논문의
+    # QRA-SDOF 검증 범위가 아니므로 생성하지 않는다.
+    paths['extreme_explosion_scenarios'] = None
 
     # PLL 기여도 차트 — 결과 화면에서 제거됨 (생성 건너뜀)
     paths['pll_contribution'] = None
@@ -2330,8 +2660,9 @@ def generate_all_kr_plots(analysis_dict, locations, output_dir, rel_params=None)
         import traceback
         log.warning(f'KR clean report style overwrite failed: {e}\n{traceback.format_exc()}')
 
-    # ── 바탕화면 자동 저장 ────────────────────────────────────
-    _autosave_to_desktop(paths, pressure_label)
+    # 실행별 논문 이미지 보관은 qra_analyses가
+    # ~/Desktop/HyRAM-KR 수정/결과 이미지 아래에 한 번만 수행한다.
+    # 구형 ~/Desktop/hyram-kr/kr_visualizations 중복 저장은 호출하지 않는다.
 
     return paths
 
@@ -2339,24 +2670,14 @@ def generate_all_kr_plots(analysis_dict, locations, output_dir, rel_params=None)
 def _replace_with_clean_report_style(paths, analysis_dict, thermal_radii, overp_radii,
                                      leak_freqs, output_dir, wall_params=None,
                                      pressure_label='350bar', station_params=None):
-    """기본 KR 결과 이미지를 발표/보고서용 공학 스타일로 덮어쓴다."""
+    """Retained compatibility hook; no additional default images are emitted."""
     os.makedirs(output_dir, exist_ok=True)
     _set_clean_report_rc()
 
-    clean_generators = {
-        'concentric': lambda: _clean_concentric_zones(
-            thermal_radii, overp_radii, leak_freqs, output_dir, pressure_label, station_params),
-        'station_layout': lambda: _clean_station_layout(
-            thermal_radii, overp_radii, output_dir, pressure_label, wall_params, station_params),
-        # 'blast_overpressure_scenario': 결과 화면에서 제거
-        'extreme_explosion_scenarios': lambda: _clean_extreme_scenarios(
-            output_dir, wall_params, pressure_label, overp_radii, station_params),
-        'extreme_fire_scenarios': lambda: _clean_extreme_fire_scenarios(
-            output_dir, pressure_label, thermal_radii, station_params),
-        # 'interpretation'(PLL/FAR/AIR 카드): 결과 화면에서 제거
-        # 'sdof_time_history': 결과 화면에서 제거
-        # 'wall_thickness_sensitivity': 결과 화면에서 제거
-    }
+    # All five publication figures are saved by their dedicated generators.
+    # Keeping this dictionary empty prevents legacy dashboard PNGs from being
+    # reintroduced into the default result folder.
+    clean_generators = {}
 
     for key, generator in clean_generators.items():
         try:
@@ -3262,9 +3583,7 @@ def _autosave_to_desktop(paths: dict, pressure_label: str):
 
     # Only save images that are displayed in the UI results page
     DISPLAYED_KEYS = {
-        'concentric', 'flame_comparison',
-        'station_layout', 'interpretation',
-        'extreme_explosion_scenarios', 'segment_contribution', 'fp_comparison',
+        'segment_contribution', 'fp_comparison',
         'kgs_compliance', 'equipment_structural_results',
         'wall_structural_sensitivity',
     }
@@ -3284,6 +3603,13 @@ def _autosave_to_desktop(paths: dict, pressure_label: str):
                     fname = os.path.basename(src)
                     shutil.copy2(src, os.path.join(dest, fname))
                     saved.append(fname)
+                    stem, _ = os.path.splitext(src)
+                    for extension in _publication_vector_formats():
+                        vector_src = f'{stem}.{extension}'
+                        if os.path.isfile(vector_src):
+                            vector_name = os.path.basename(vector_src)
+                            shutil.copy2(vector_src, os.path.join(dest, vector_name))
+                            saved.append(vector_name)
 
             if saved:
                 log.info(f'[자동 저장] → {dest}  ({len(saved)}개 저장됨)')
