@@ -79,18 +79,11 @@ FormPage {
             setUiIgnitionData();
         }
 
-        // conditionally display either pipe inner diam or pipe outer diam + thickness
-        pipeDInput.enabled = pipe_od_c.is_null && pipe_thick_c.is_null;
-        pipeDInput.opacity = pipe_od_c.is_null && pipe_thick_c.is_null ? 1 : fadeVal;
-
-        pipeThickInput.enabled = pipe_d_c.is_null;
-        pipeThickInput.opacity = pipe_d_c.is_null ? 1 : fadeVal;
-        pipeOdInput.enabled = pipe_d_c.is_null;
-        pipeOdInput.opacity = pipe_d_c.is_null ? 1 : fadeVal;
+        // Pipe diameter is supplied through the shared editable parameter.
 
         var isUnchoked = app_form.is_unchoked;
-        massFlowLeakSelector.enabled = isUnchoked;
-        massFlowLeakSelector.opacity = isUnchoked ? 1 : fadeVal;
+        massFlowLeakSelector.enabled = isUnchoked || wall_analysis_enabled_c.value;
+        massFlowLeakSelector.opacity = massFlowLeakSelector.enabled ? 1 : fadeVal;
         massFlowInput.enabled = isUnchoked;
         massFlowInput.opacity = isUnchoked ? 1 : fadeVal;
 
@@ -490,40 +483,6 @@ FormPage {
                     id: paramLayout3
                     anchors.top: paramLayout2.bottom
 
-                    FormSectionHeader3 { title: "KGS 적용 기준 및 이격거리 판정" }
-                    Header3Description {
-                        txt: ("이 항목은 kr_kgs_compliance 판정표에 사용됩니다. 빈 값은 N/A이며, " +
-                              "전기설비·경계거리 값은 폭발하중이나 SDOF 구조응답을 직접 변경하지 않습니다.")
-                        Layout.bottomMargin: 5
-                    }
-                    ChoiceParamField {
-                        param: kgs_code_c
-                        tipText: "수소 공급방식에 따라 제조식은 FP216, 저장식은 FP217을 선택합니다. 충전압력 등급과는 구분됩니다."
-                        Layout.preferredWidth: componentFieldW
-                    }
-                    FloatNullableParamField {
-                        param: kgs_capacity_nm3_c
-                        tipText: "보호시설 이격거리 산정에 사용하는 처리능력 또는 저장능력입니다."
-                        Layout.preferredWidth: componentFieldW
-                    }
-                    FloatNullableParamField { param: kgs_dist_protected_class1_c; Layout.preferredWidth: componentFieldW }
-                    FloatNullableParamField { param: kgs_dist_protected_class2_c; Layout.preferredWidth: componentFieldW }
-                    FloatNullableParamField { param: kgs_dist_occupied_building_c; Layout.preferredWidth: componentFieldW }
-                    FloatNullableParamField { param: kgs_dist_high_voltage_c; Layout.preferredWidth: componentFieldW }
-                    FloatNullableParamField { param: kgs_dist_low_voltage_c; Layout.preferredWidth: componentFieldW }
-                    FloatNullableParamField { param: kgs_dist_fire_source_detour_c; Layout.preferredWidth: componentFieldW }
-                    FloatNullableParamField { param: kgs_dist_flammable_storage_c; Layout.preferredWidth: componentFieldW }
-                    FloatNullableParamField { param: kgs_dist_other_flammable_gas_c; Layout.preferredWidth: componentFieldW }
-                    FloatNullableParamField { param: kgs_dist_oxygen_equipment_c; Layout.preferredWidth: componentFieldW }
-                    FloatNullableParamField { param: kgs_dist_business_boundary_c; Layout.preferredWidth: componentFieldW }
-                    FloatNullableParamField { param: kgs_dist_dispenser_road_c; Layout.preferredWidth: componentFieldW }
-                    FloatNullableParamField { param: kgs_dist_railway_c; Layout.preferredWidth: componentFieldW }
-                    FloatNullableParamField {
-                        param: kgs_dist_storage_dispenser_c
-                        tipText: "FP217 저장식 충전소의 저장설비-디스펜서 이격거리 판정에 사용합니다."
-                        Layout.preferredWidth: componentFieldW
-                    }
-
                     // ── 공칭충전압력 선택 ───────────────────────────
                     FormSectionHeader3 { title: "공칭충전압력 설정" }
                     Header3Description {
@@ -536,99 +495,126 @@ FormPage {
                         Layout.preferredWidth: componentFieldW
                     }
 
-                    // ── 충전소 구성요소 배치 거리 ─────────────────────
-                    FormSectionHeader3 { title: "충전소 구성요소 배치 거리 (압축기=0m 기준)" }
-                    Header3Description {
-                        txt: ("배치도·위험반경 도식용 위치입니다. 현재 기본 논문 결과 5종의 " +
-                              "설비별 구조표는 각 누출원에서 방호벽까지의 별도 wall distance를 사용합니다.")
-                        Layout.bottomMargin: 5
-                    }
-                    FloatParamField {
-                        param: station_storage_x_c
-                        tipText: "압축기(0m)에서 저장탱크까지의 거리 (m)"
-                        Layout.preferredWidth: componentFieldW
-                    }
-                    FloatParamField {
-                        param: station_dispenser_x_c
-                        tipText: "압축기(0m)에서 디스펜서(충전기)까지의 거리 (m)"
-                        Layout.preferredWidth: componentFieldW
-                    }
-                    FloatParamField {
-                        param: station_vehicle_x_c
-                        tipText: "압축기(0m)에서 차량 위치까지의 거리 (m)"
-                        Layout.preferredWidth: componentFieldW
-                    }
-
-                    // ── 누출 발생 지점 선택 ───────────────────────────
-                    FormSectionHeader3 { title: "누출 발생 지점 (위험반경 원 중심)" }
+                    FormSectionHeader3 { title: "누출 발생 설비 (방호벽 해석의 가정 폭발 중심)" }
                     ChoiceParamField {
                         param: leak_source_c
-                        tipText: "배치 위험반경 도식의 원점을 선택합니다. 현재 기본 논문 결과 5종은 모든 설비를 독립 누출원으로 비교하므로 이 선택으로 설비별 기여도 순서를 제한하지 않습니다."
+                        tipText: "선택 설비를 누출점이자 폭발 중심으로 가정합니다. 방호벽 하중과 과압 반경은 이 중심을 사용하며, 방호벽 거리는 이 설비에서 벽까지입니다."
                         Layout.preferredWidth: componentFieldW
                     }
 
-                    // ── 콘크리트 방호벽 파라미터 ──────────────────────
-                    FormSectionHeader3 { title: "콘크리트 방호벽 설정 및 구조해석 입력" }
-                    Header3Description {
-                        txt: ("방호벽 거리·높이·두께·콘크리트 강도·철근비·항복강도는 반사하중 기반 " +
-                              "하부 고정–상부 자유 캔틸레버 SDOF 응답에 사용됩니다.")
-                        Layout.bottomMargin: 5
+                    // Presentation only: native QRA controls and existing parameter bindings.
+                    Rectangle {
+                        Layout.preferredWidth: 780
+                        Layout.preferredHeight: wallCard.implicitHeight + 16
+                        radius: 3
+                        color: formBgColor
+                        border.color: "#e3e3e3"
+                        ColumnLayout {
+                            id: wallCard
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            spacing: 4
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Label { text: "RC 방호벽 구조응답"; font.pointSize: labelFontSize; font.bold: true; Layout.fillWidth: true }
+                                BoolParamField {
+                                    param: wall_analysis_enabled_c
+                                    label.Layout.preferredWidth: 0
+                                    input.text: "사용"
+                                    Layout.preferredWidth: 75
+                                }
+                            }
+                            GridLayout {
+                                columns: 3
+                                columnSpacing: 16
+                                rowSpacing: 0
+                                enabled: wall_analysis_enabled_c.value
+                                opacity: enabled ? 1 : fadeVal
+                                FloatParamField {
+                                    param: wall_x_c
+                                    label.text: "방호벽 거리"
+                                    label.Layout.preferredWidth: 110
+                                    label.width: 110
+                                    label.wrapMode: Text.NoWrap
+                                    Layout.preferredWidth: 360
+                                    Layout.minimumHeight: 36
+                                }
+                                Label { text: "철근"; font.pointSize: labelFontSize; Layout.preferredWidth: 80; Layout.alignment: Qt.AlignVCenter }
+                                Label { text: "SD400"; font.pointSize: labelFontSize; Layout.alignment: Qt.AlignVCenter }
+                                FloatParamField {
+                                    param: wall_height_c
+                                    label.text: "높이"
+                                    label.Layout.preferredWidth: 110
+                                    label.width: 110
+                                    label.wrapMode: Text.NoWrap
+                                    Layout.preferredWidth: 360
+                                    Layout.minimumHeight: 36
+                                }
+                                Label { text: "배근"; font.pointSize: labelFontSize; Layout.preferredWidth: 80; Layout.alignment: Qt.AlignVCenter }
+                                Label { text: "D13@300 양면"; font.pointSize: labelFontSize; Layout.alignment: Qt.AlignVCenter }
+                                FloatParamField {
+                                    param: wall_thickness_c
+                                    label.text: "두께"
+                                    label.Layout.preferredWidth: 110
+                                    label.width: 110
+                                    label.wrapMode: Text.NoWrap
+                                    Layout.preferredWidth: 360
+                                    Layout.minimumHeight: 36
+                                }
+                                Label { text: "피복"; font.pointSize: labelFontSize; Layout.preferredWidth: 80; Layout.alignment: Qt.AlignVCenter }
+                                Label { text: "40 mm"; font.pointSize: labelFontSize; Layout.alignment: Qt.AlignVCenter }
+                                FloatParamField {
+                                    param: wall_width_c
+                                    label.text: "해석폭"
+                                    label.Layout.preferredWidth: 110
+                                    label.width: 110
+                                    label.wrapMode: Text.NoWrap
+                                    Layout.preferredWidth: 360
+                                    Layout.minimumHeight: 36
+                                }
+                                Label { text: "지지조건"; font.pointSize: labelFontSize; Layout.preferredWidth: 80; Layout.alignment: Qt.AlignVCenter }
+                                Label { text: "하부 고정·상부 자유"; font.pointSize: labelFontSize; Layout.alignment: Qt.AlignVCenter }
+                                FloatParamField {
+                                    param: wall_length_c
+                                    label.text: "방호벽 길이"
+                                    label.Layout.preferredWidth: 110
+                                    label.width: 110
+                                    label.wrapMode: Text.NoWrap
+                                    showUnitSelector: true
+                                    tipText: "실제 방호벽의 전체 좌우 길이입니다. 기본 단위는 m이며, 해석폭 B와 별도로 배치도에 반영합니다."
+                                    Layout.preferredWidth: 360
+                                    Layout.minimumHeight: 36
+                                }
+                                Label { text: "배치도용"; font.pointSize: labelFontSize }
+                                Label { text: "미입력: 위치만 표시"; font.pointSize: labelFontSize }
+                                FloatParamField {
+                                    param: wall_concrete_fc_c
+                                    label.text: "콘크리트 강도"
+                                    extraText.text: "MPa (사용자 입력)"
+                                    label.Layout.preferredWidth: 110
+                                    label.width: 110
+                                    label.wrapMode: Text.NoWrap
+                                    Layout.preferredWidth: 360
+                                    Layout.minimumHeight: 36
+                                }
+                                Label { text: "폭 기준"; font.pointSize: labelFontSize; Layout.preferredWidth: 80; Layout.alignment: Qt.AlignVCenter }
+                                Label { text: Number(wall_width_c.value) === 1.0 ? "UNIT_STRIP" : "FULL_WIDTH"; font.pointSize: labelFontSize; Layout.alignment: Qt.AlignVCenter }
+                                FloatParamField {
+                                    param: wall_damping_percent_c
+                                    label.text: "감쇠비"
+                                    extraText.text: "%"
+                                    label.Layout.preferredWidth: 110
+                                    label.width: 110
+                                    label.wrapMode: Text.NoWrap
+                                    Layout.preferredWidth: 360
+                                    Layout.minimumHeight: 36
+                                }
+                                Item { }
+                                Item { }
+                            }
+                        }
                     }
-                    BoolParamField { param: kgs_wall_installed_c }
-                    BoolParamField { param: kgs_wall_sightline_blocked_c }
-                    BoolParamField { param: kgs_wall_road_exception_c }
-                    FloatNullableParamField {
-                        param: kgs_wall_equipment_distance_c
-                        tipText: "방호벽 시선차단 요건에 사용할 설비 이격거리입니다."
-                        Layout.preferredWidth: componentFieldW
-                    }
-                    FloatParamField {
-                        param: wall_x_c
-                        Layout.preferredWidth: componentFieldW
-                    }
-                    FloatParamField {
-                        param: wall_width_c
-                        Layout.preferredWidth: componentFieldW
-                    }
-                    FloatParamField {
-                        param: wall_height_c
-                        Layout.preferredWidth: componentFieldW
-                    }
-                    FloatParamField {
-                        param: wall_thickness_c
-                        Layout.preferredWidth: componentFieldW
-                    }
-                    FloatParamField {
-                        param: wall_concrete_fc_c
-                        tipText: "콘크리트 압축 강도 (KS 기준 — C25: 25 MPa, C30: 30 MPa, C35: 35 MPa)"
-                        Layout.preferredWidth: componentFieldW
-                    }
-
-                    // ── 철근 보강 설정 ──
-                    FormSectionHeader3 { title: "철근 보강 설정 (0=무근 콘크리트)" }
-                    FloatParamField {
-                        param: wall_rebar_ratio_c
-                        tipText: "철근비 ρ (%) — 0이면 무근. 일반 방호벽: 0.5~1.5%. RC 극한강도로 파괴 임계치 재계산"
-                        Layout.preferredWidth: componentFieldW
-                    }
-                    FloatParamField {
-                        param: wall_rebar_fy_c
-                        tipText: "철근 항복강도 fy (MPa) — KS: SD400=400, SD500=500, SD600=600 MPa"
-                        Layout.preferredWidth: componentFieldW
-                    }
-
-                    FormSectionHeader3 { title: "KGS 배근 및 기초 상세" }
-                    Header3Description {
-                        txt: ("아래 직경·간격·기초 치수는 KGS 판정값입니다. 구조해석 철근비 ρ와는 " +
-                              "별도 입력이므로 배근을 변경하면 철근비도 설계자료에 맞게 확인하세요.")
-                        Layout.bottomMargin: 5
-                    }
-                    FloatParamField { param: kgs_rebar_diameter_mm_c; Layout.preferredWidth: componentFieldW }
-                    FloatParamField { param: kgs_rebar_spacing_h_c; Layout.preferredWidth: componentFieldW }
-                    FloatParamField { param: kgs_rebar_spacing_v_c; Layout.preferredWidth: componentFieldW }
-                    FloatParamField { param: kgs_foundation_height_c; Layout.preferredWidth: componentFieldW }
-                    FloatParamField { param: kgs_backfill_depth_c; Layout.preferredWidth: componentFieldW }
-                    FloatParamField { param: kgs_foundation_thickness_c; Layout.preferredWidth: componentFieldW }
+                    // Numerical settings remain in configuration; no advanced controls here.
 
                     FormSectionHeader3 {title: "연결 배관" }
                     // Header3Description {
@@ -640,23 +626,9 @@ FormPage {
                         param: pipe_l_c
                         Layout.preferredWidth: componentFieldW
                     }
-                    FloatNullableParamField {
-                        id: pipeDInput
+                    FloatParamField {
                         param: pipe_d_c
                         Layout.preferredWidth: componentFieldW
-                        input.tooltip.text: "입력값과 단위를 함께 확인하세요. 예: 12 mm는 값 12와 단위 mm를 선택합니다. 내경을 계산하려면 비워두세요."
-                    }
-                    FloatNullableParamField {
-                        id: pipeOdInput
-                        param: pipe_od_c
-                        Layout.preferredWidth: componentFieldW
-                        input.tooltip.text: "양수를 입력하세요. 내경을 입력하려면 비워두세요."
-                    }
-                    FloatNullableParamField {
-                        id: pipeThickInput
-                        param: pipe_thick_c
-                        Layout.preferredWidth: componentFieldW
-                        input.tooltip.text: "양수를 입력하세요. 내경을 입력하려면 비워두세요."
                     }
 
                     Item { Layout.preferredHeight: 5 }
@@ -676,7 +648,7 @@ FormPage {
                             anchors.margins: 10
 
                             Text {
-                                text: "방출 질량 유량 (비질식 흐름일 경우):"
+                                text: "방호벽 해석 누출 크기 / 비질식 흐름의 유량 입력"
                                 font.italic: true
                                 horizontalAlignment: Text.AlignLeft
                                 Layout.alignment: Qt.AlignVCenter
@@ -686,7 +658,7 @@ FormPage {
                                 id: massFlowLeakSelector
                                 param: mass_flow_leak_c
                                 Layout.preferredWidth: componentFieldW
-                                enabled: app_form.is_unchoked
+                                enabled: app_form.is_unchoked || wall_analysis_enabled_c.value
                             }
                             FloatParamField {
                                 id: massFlowInput

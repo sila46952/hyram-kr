@@ -8,8 +8,8 @@ authors = [
     {name = "Cianan Sims"},
 ]
 description = "Multiplatform GUI for the HyRAM+ scientific library"
-requires-python = ">=3.9"
-license = "GPL-3.0-only"
+requires-python = ">=3.10"
+license = {text = "GPL-3.0-only"}
 
 version = "6.1.0"
 dependencies = [

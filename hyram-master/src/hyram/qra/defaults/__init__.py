@@ -11,23 +11,8 @@ from typing import Union, Optional, Iterable
 import numpy as np
 
 from .component_leak_frequencies import get_leak_frequency_set_for_species
-from .component_counts import get_component_counts_for_species, get_kr_component_counts
-from .dispenser_failures import default_fueling_parameters, default_failure_set, kr_failure_set
-
-# 국내 기준 (KGS FP216/FP217)
-from .kr_defaults import (
-    get_kr_700bar_defaults,
-    get_kr_350bar_defaults,
-    get_kr_safety_distances,
-    get_kr_safety_criteria,
-    get_kr_occupant_locations,
-    check_kr_compliance,
-    KR_DEFAULT_OCCUPANTS,
-    KR_STATION_OPS,
-    KR_SAFETY_CRITERIA,
-    KR_SAFETY_DISTANCES,
-    KR_IGNITION_PROBS,
-)
+from .component_counts import get_component_counts_for_species
+from .dispenser_failures import default_fueling_parameters, default_failure_set
 
 
 default_leak_sizes = [0.01, 0.10, 1, 10, 100]
@@ -120,7 +105,11 @@ def get_default_leak_frequencies(
     params = get_leak_frequency_set_for_species(species, saturated_phase)
     if categories is None:
         counts = get_component_counts_for_species(species, saturated_phase)
-        categories = counts.keys()
+        # Inactive GUI/custom placeholders do not participate in QRA and do
+        # not require a default leak-frequency distribution.
+        categories = [
+            category for category, quantity in counts.items() if quantity > 0
+        ]
     categories = [category.lower() for category in categories]
     default_freqs = {}
     for component in categories:
@@ -154,7 +143,12 @@ def create_default_component_parameters(species:Union[str, dict],
     """
     params = get_leak_frequency_set_for_species(species, saturated_phase)
     counts = get_component_counts_for_species(species, saturated_phase)
-    all_component_details = dict.fromkeys(counts)
+    # Do not request distributions for zero-count custom components. This
+    # keeps display-only placeholder names out of the strict backend API.
+    active_components = [
+        component for component, quantity in counts.items() if quantity > 0
+    ]
+    all_component_details = dict.fromkeys(active_components)
     for component in all_component_details.keys():
         component_params = params[component]
         all_component_details[component] = {

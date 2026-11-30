@@ -1,4 +1,4 @@
-﻿"""
+"""
 Copyright 2015-2025 National Technology & Engineering Solutions of Sandia, LLC (NTESS).
 Under the terms of Contract DE-NA0003525 with NTESS, the U.S. Government retains certain rights in this software.
 
@@ -11,6 +11,20 @@ import os
 import sys
 
 from pathlib import Path
+
+# Source launches must not mix this GUI with another editable installation.
+# Spawned workers inherit the same source selection through PYTHONPATH.
+if not getattr(sys, 'frozen', False):
+    _project_root = Path(__file__).resolve().parents[3]
+    _local_sources = [str(_project_root/'src'), str(_project_root/'gui'/'src')]
+    if (_project_root/'src'/'hyram'/'phys'/'api.py').is_file():
+        for _source in reversed(_local_sources):
+            if _source in sys.path:
+                sys.path.remove(_source)
+            sys.path.insert(0, _source)
+        _previous_paths = os.environ.get('PYTHONPATH', '').split(os.pathsep)
+        os.environ['PYTHONPATH'] = os.pathsep.join(
+            _local_sources + [p for p in _previous_paths if p and p not in _local_sources])
 
 from PySide6.QtCore import QLocale, QTimer
 from PySide6.QtGui import QGuiApplication, QIcon
@@ -75,6 +89,10 @@ def main():
     app_settings.init()
     log = logging.getLogger(app_settings.APPNAME)
     log.info(f'Initializing {app_settings.APPNAME}...')
+    from hyram.phys import api as loaded_phys
+    from hyramgui.models import qra_analyses as loaded_qra
+    log.info(f"Loaded physics: {loaded_phys.__file__}")
+    log.info(f"Loaded QRA: {loaded_qra.__file__}")
     log.info(f"working dir: {app_settings.CWD_DIR}")
     log.info(f"data dir: {app_settings.DATA_DIR}")
     log.info(f"session dir: {app_settings.SESSION_DIR}")

@@ -132,8 +132,8 @@ class AnalysisThread(threading.Thread):
                 self._state_map[analysis_id] = state_copy
 
                 params = state_copy.get_prepped_param_dict()
+                self.status_dict.setdefault(analysis_id, True)
                 if app_settings.USE_SUBPROCESS:
-                    self.status_dict[analysis_id] = True
                     future = self.pool.submit(analysis_func, analysis_id, params, self.status_dict)
                     # map to easily retrieve id, even if critical error
                     self._future_map[future] = analysis_id
@@ -196,13 +196,17 @@ class AnalysisThread(threading.Thread):
 
     def cancel_analysis(self, a_id):
         """Sets cancellation flag for in-progress analysis. Backend -may- use to halt analysis early. """
-        if a_id in self.status_dict:
-            self.status_dict[a_id] = False
+        self.status_dict[a_id] = False
+        directory = self.status_dict.get(f'rc_structure:{a_id}')
+        if directory:
+            from hyramgui.models.rc_execution import request_cancel
+            request_cancel(directory)
 
     def shutdown(self):
         """Set shutdown flag to tell thread it's time to shut down. """
-        for a_id in self.status_dict.keys():  # cancel all in-progress
-            self.status_dict[a_id] = False
+        for a_id in list(self.status_dict.keys()):
+            if isinstance(a_id, int):
+                self.cancel_analysis(a_id)
         self._do_shutdown = True
 
     def _process_results(self, future, results=None):

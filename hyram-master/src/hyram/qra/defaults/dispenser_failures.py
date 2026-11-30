@@ -21,11 +21,8 @@
     · Breakaway FTC 0.001 (상류 9.937e-05, 10배 과대)
     · 'Nozzle','Pop-off' 항목 부재
 
-★ 국내화(localization) 범위
-  본 포크가 국내화하는 것은 '처리량'뿐이다: 100대/일 × 2회/대 × 250일/년
-  = 50,000 회/년 (KR_STATION_OPS, kr_defaults.py). 고장확률 자체는 국내
-  실측 자료가 없으므로 상류 Sandia 값을 그대로 사용한다. 국내 고장 통계가
-  확보되면 이 값들을 교체해야 한다.
+The default set below is the upstream HyRAM failure distribution and is kept
+independent of site-specific operating assumptions.
 """
 from ..component_failure import ComponentFailure, ComponentFailureSet
 
@@ -99,18 +96,3 @@ default_failure_set = ComponentFailureSet(
     failures=list(_upstream_failures),
 )
 
-# ── 국내 세트: 처리량만 국내화, 고장확률은 상류값 ─────────────
-# 100대/일 × 2회/대 × 250일/년 = 50,000 회/년
-KR_NUM_VEHICLES, KR_DAILY_FUELINGS, KR_VEHICLE_DAYS = 100, 2, 250
-
-kr_failure_set = ComponentFailureSet(
-    num_vehicles=KR_NUM_VEHICLES,
-    daily_fuelings=KR_DAILY_FUELINGS,
-    vehicle_days=KR_VEHICLE_DAYS,
-    failures=list(_upstream_failures),
-)
-
-# 하위호환 별칭. 복구 전 이름은 _kr_failures 였고 '국내 고장확률'을 뜻하는 듯
-# 보였으나, 실제로는 상류 기본값의 축자 복사였다(값이 한 개도 다르지 않았음).
-# 오해를 피하기 위해 _upstream_failures 로 개명하고 별칭만 남긴다.
-_kr_failures = _upstream_failures

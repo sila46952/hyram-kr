@@ -12,13 +12,15 @@ from copy import deepcopy
 import numpy as np
 
 from hyram.qra.defaults import get_leak_frequency_set_for_species
-from hyram.qra.defaults.kr_defaults import (
-    KR_AMB_TEMP_K, KR_REL_HUMIDITY,
-    KR_350BAR_REL_TEMP_K, KR_350BAR_REL_PRES_PA,
-    KR_700BAR_REL_TEMP_K, KR_700BAR_REL_PRES_PA,
-    KR_STATION_OPS,
+from hyram.qra.defaults.station_defaults import (
+    AMB_TEMP_K, REL_HUMIDITY,
+    REL_TEMP_350BAR_K, REL_PRES_350BAR_PA,
+    REL_TEMP_700BAR_K, REL_PRES_700BAR_PA,
+    STATION_OPS,
 )
-from hyram.qra.defaults.component_counts import kr_h2_gas_350bar_component_counts
+from hyram.qra.defaults.component_counts import (
+    get_hyram_kr_h2_component_counts,
+)
 from hyramgui.hygu.models.fields import ChoiceField, BoolField, IntField, StringField, NumField, NumListField, FieldBase
 
 from hyramgui import app_settings
@@ -31,8 +33,10 @@ from hyram.utilities.custom_warnings import PhysicsWarning
 
 from .enums import (FuelMixType, NozzleType, PhaseType, LeakSizeType, OverpressureType, MachSpeed,
                     ThermalProbitModel, OverpressureProbitModel, FailureDistribution, H2PressureType,
-                    KgsCodeType, LeakSourceType)
+                    LeakSourceType)
 from .fields import LognormField, DistributionField
+from .qra_fixed_inputs import PIPE_INNER_DIAMETER_M
+from hyram.rc_wall.input_limits import QRA_WALL_BOUNDS, validate_qra_wall_inputs
 from .units import Pressure, Time, Area, Volume, Density, Mass
 from .species import species_dict, hydrogen, methane, propane, nitrogen, co2, ethane, nbutane, isobutane, npentane, isopentane, nhexane, blend
 
@@ -139,18 +143,19 @@ class State(ModelBase):
 
         self.nozzle = ChoiceField('노즐 모델', slug='nozzle', choices=NozzleType, value=NozzleType.yuc)
         self.rel_phase = ChoiceField('유체 상태', slug='fluid_phase', choices=PhaseType, value=PhaseType.fluid)
-        self.rel_p_abs = BoolField('절대 압력 여부', value=True)
-        self.h2_pressure = ChoiceField('공칭충전압력', slug='h2_pressure', choices=H2PressureType, value=H2PressureType.bar350)
-        self.kgs_code = ChoiceField('KGS 적용 기준', slug='kgs_code', choices=KgsCodeType,
-                                    value=KgsCodeType.fp216)
-        self.rel_t = NumField('수소 온도', slug='rel_t', unit=Temperature.k, value=KR_350BAR_REL_TEMP_K, min_value=-np.inf)
-        self.rel_p = NumField('해석 압력', slug='rel_p', unit=Pressure.mpa, value=KR_350BAR_REL_PRES_PA / 1e6)
+        # Keep the persisted key stable across UI-label translations.  Older
+        # HyRAM files already use this key.
+        self.rel_p_abs = BoolField(
+            '절대 압력 여부', slug='fluid_pressure_is_absolute', value=True)
+        self.h2_pressure = ChoiceField('공칭충전압력', slug='h2_pressure', choices=H2PressureType, value=H2PressureType.bar700)
+        self.rel_t = NumField('수소 온도', slug='rel_t', unit=Temperature.k, value=REL_TEMP_700BAR_K, min_value=-np.inf)
+        self.rel_p = NumField('해석 압력', slug='rel_p', unit=Pressure.mpa, value=REL_PRES_700BAR_PA / 1e6)
 
         self.amb_p = NumField('대기압', slug='amb_p', unit=Pressure.mpa, value=0.101325)
-        self.amb_t = NumField('부지 주변온도', slug='amb_t', unit=Temperature.k, value=KR_AMB_TEMP_K, min_value=-np.inf)
+        self.amb_t = NumField('부지 주변온도', slug='amb_t', unit=Temperature.k, value=AMB_TEMP_K, min_value=-np.inf)
         self.discharge = NumField('방출 계수', slug='discharge', value=1, min_value=0, max_value=1)
 
-        self.leak_d = NumField('Leak diameter', slug='leak_d', unit=SmallDistance.mm, value=3.56)
+        self.leak_d = NumField('Leak diameter', slug='leak_d', unit=SmallDistance.mm, value=4.78)
         self.rel_angle = NumField('Release angle', slug='rel_angle', unit=Angle.deg, value=0)
 
         self.plume_plot_title = StringField('Plot title', slug='plume_plot_title', value="Mole Fraction of Leak")
@@ -253,7 +258,7 @@ class State(ModelBase):
 
 
         # === QRA parameters ===
-        _kc = kr_h2_gas_350bar_component_counts
+        _kc = get_hyram_kr_h2_component_counts()
         self.n_compressors = IntField('# Compressors', slug='n_compressors', value=_kc['compressor'])
         self.n_vessels = IntField('# Vessels', slug='n_vessels', value=_kc['vessel'])
         self.n_valves = IntField('# Valves', slug='n_valves', value=_kc['valve'])
@@ -269,12 +274,12 @@ class State(ModelBase):
         self.n_extra2 = IntField('# Extra component 2', slug='n_extra2', value=0)
 
         self.pipe_l = NumField('배관 길이', slug='pipe_l', unit=Distance.m, value=_kc['pipe'])
-        self.pipe_d = NumField('배관 내경 (사용자 입력)', slug='pipe_d', unit=SmallDistance.inch, value=None)
+        self.pipe_d = NumField('배관 내경', slug='pipe_d', unit=SmallDistance.mm, value=PIPE_INNER_DIAMETER_M * 1000)
         self.pipe_od = NumField('Pipe outer diameter', slug='pipe_od', unit=SmallDistance.inch, value=None)   # value=0.375)
         self.pipe_thick = NumField('Pipe wall thickness', slug='pipe_thick', unit=SmallDistance.inch, value=None)  # value=0.065)
         self.pipe_d.changed += self.refresh_pipe_diams
 
-        self.humidity = NumField('부지 상대습도 (사용자 입력)', slug='humid', value=KR_REL_HUMIDITY, min_value=0, max_value=1.0)
+        self.humidity = NumField('부지 상대습도 (사용자 입력)', slug='humid', value=REL_HUMIDITY, min_value=0, max_value=1.0)
 
         # 충전소 구성요소 배치 거리 (압축기=0m 기준)
         self.station_storage_x   = NumField('저장탱크 위치 (압축기로부터)',  slug='station_storage_x',   unit=Distance.m, value=24.0, min_value=1.0)
@@ -283,63 +288,17 @@ class State(ModelBase):
         self.leak_source         = ChoiceField('누출 발생 지점', slug='leak_source',
                                                choices=LeakSourceType, value=LeakSourceType.dispenser)
 
-        # KGS FP216/FP217 이격거리 판정 입력. 빈 거리는 해당 노출대상이
-        # 부지에 없거나 입력자료가 없는 경우로 보고 N/A로 판정한다.
-        self.kgs_capacity_nm3 = NumField('처리능력 또는 저장능력 (Nm³)',
-                                             slug='kgs_capacity_nm3', value=None, min_value=0.0)
-        self.kgs_dist_protected_class1 = NumField('1종 보호시설까지의 거리',
-                                                   slug='kgs_dist_protected_class1', unit=Distance.m,
-                                                   value=None, min_value=0.0)
-        self.kgs_dist_protected_class2 = NumField('2종 보호시설까지의 거리',
-                                                   slug='kgs_dist_protected_class2', unit=Distance.m,
-                                                   value=None, min_value=0.0)
-        self.kgs_dist_occupied_building = NumField('사람이 거주하는 건축물까지의 거리',
-                                                    slug='kgs_dist_occupied_building', unit=Distance.m,
-                                                    value=None, min_value=0.0)
-        self.kgs_dist_high_voltage = NumField('고압 전기설비까지의 거리',
-                                               slug='kgs_dist_high_voltage', unit=Distance.m,
-                                               value=None, min_value=0.0)
-        self.kgs_dist_low_voltage = NumField('저압 전기설비까지의 거리',
-                                              slug='kgs_dist_low_voltage', unit=Distance.m,
-                                              value=None, min_value=0.0)
-        self.kgs_dist_fire_source_detour = NumField('화기까지의 우회거리',
-                                                     slug='kgs_dist_fire_source_detour', unit=Distance.m,
-                                                     value=None, min_value=0.0)
-        self.kgs_dist_flammable_storage = NumField('인화성·가연성 물질 저장소까지의 거리',
-                                                    slug='kgs_dist_flammable_storage', unit=Distance.m,
-                                                    value=None, min_value=0.0)
-        self.kgs_dist_other_flammable_gas = NumField('다른 가연성가스 설비까지의 거리',
-                                                      slug='kgs_dist_other_flammable_gas', unit=Distance.m,
-                                                      value=None, min_value=0.0)
-        self.kgs_dist_oxygen_equipment = NumField('산소 설비까지의 거리',
-                                                   slug='kgs_dist_oxygen_equipment', unit=Distance.m,
-                                                   value=None, min_value=0.0)
-        self.kgs_dist_business_boundary = NumField('사업소 경계까지의 거리',
-                                                    slug='kgs_dist_business_boundary', unit=Distance.m,
-                                                    value=None, min_value=0.0)
-        self.kgs_dist_dispenser_road = NumField('디스펜서에서 도로경계까지의 거리',
-                                                slug='kgs_dist_dispenser_road', unit=Distance.m,
-                                                value=None, min_value=0.0)
-        self.kgs_dist_railway = NumField('철도까지의 거리', slug='kgs_dist_railway',
-                                         unit=Distance.m, value=None, min_value=0.0)
-        self.kgs_dist_storage_dispenser = NumField('저장설비에서 디스펜서까지의 거리',
-                                                   slug='kgs_dist_storage_dispenser', unit=Distance.m,
-                                                   value=None, min_value=0.0)
-
-        # KGS 방호벽 파라미터
-        self.kgs_wall_installed = BoolField('방호벽 설치', slug='kgs_wall_installed', value=True)
-        self.kgs_wall_sightline_blocked = BoolField('방호벽의 상단과 양단이 시선을 차단',
-                                                     slug='kgs_wall_sightline_blocked', value=False)
-        self.kgs_wall_road_exception = BoolField('도로경계 이격거리에 방호벽 대체조항 적용',
-                                                  slug='kgs_wall_road_exception', value=False)
-        self.kgs_wall_equipment_distance = NumField('방호벽 적용 설비 이격거리',
-                                                     slug='kgs_wall_equipment_distance', unit=Distance.m,
-                                                     value=None, min_value=0.0)
         self.wall_x = NumField('방호벽 거리 (누출원으로부터)', slug='wall_x', unit=Distance.m, value=100.0, min_value=1.0)
-        self.wall_width = NumField('방호벽 폭 (좌우 길이)', slug='wall_width', unit=Distance.m, value=100.0, min_value=1.0)
+        self.wall_width = NumField('구조해석폭 B', slug='wall_width', unit=Distance.m, value=1.0, min_value=1.0)
+        self.wall_length = NumField('실제 방호벽 길이 L (배치도)', slug='wall_length', unit=Distance.m,
+            value=None, min_value=0.0, max_value=np.inf,
+            tooltip='실제 좌우 전체 길이. 구조해석폭 B와 별개이며 차폐효과 계산에는 사용하지 않습니다. 미입력 시 위치 기호만 표시합니다.')
         self.wall_height = NumField('방호벽 높이', slug='wall_height', unit=Distance.m, value=2.0, min_value=0.5)
         self.wall_thickness = NumField('방호벽 두께', slug='wall_thickness', unit=Distance.m, value=0.20, min_value=0.1)
-        self.wall_concrete_fc = NumField("콘크리트 설계 기준 강도 f'c (MPa)", slug='wall_concrete_fc', value=24.0, min_value=15.0, max_value=80.0)
+        self.wall_concrete_fc = NumField("콘크리트 설계 기준 강도 f'c (MPa)", slug='wall_concrete_fc', value=30.0,
+            min_value=0.0, max_value=np.inf,
+            tooltip='사용자 지정 강도. 자동 재료모델: 12–120 MPa (fib MC2010). 범위 밖은 별도 모델 검증 필요.')
+        self.wall_damping_percent = NumField('감쇠비 (%)', slug='wall_damping_percent', value=0.0, min_value=0.0)
         self.wall_concrete_ft = NumField("인장강도 ft (MPa)", slug='wall_concrete_ft', value=None, min_value=0.0, max_value=10.0)
         self.wall_concrete_fr = NumField("휨강도 fr (MPa)", slug='wall_concrete_fr', value=None, min_value=0.0, max_value=15.0)
         self.wall_concrete_fv = NumField("전단강도 fv (MPa)", slug='wall_concrete_fv', value=None, min_value=0.0, max_value=10.0)
@@ -349,22 +308,25 @@ class State(ModelBase):
         self.wall_mix_gravel  = NumField("배합 — 자갈/굵은골재 (kg/m³)", slug='wall_mix_gravel', value=1050.0, min_value=400.0, max_value=1500.0)
         self.wall_rebar_ratio = NumField("철근비 ρ (%, 0=무근)", slug='wall_rebar_ratio', value=0.1534, min_value=0.0, max_value=3.0)
         self.wall_rebar_fy    = NumField("철근 항복강도 fy (MPa)", slug='wall_rebar_fy',   value=400.0, min_value=200.0, max_value=600.0)
-        self.kgs_rebar_diameter_mm = NumField('KGS 철근 직경 (mm)', slug='kgs_rebar_diameter_mm',
-                                               value=10.0, min_value=0.0)
-        self.kgs_rebar_spacing_h = NumField('KGS 수평철근 간격', slug='kgs_rebar_spacing_h',
-                                             unit=Distance.m, value=0.30, min_value=0.0)
-        self.kgs_rebar_spacing_v = NumField('KGS 수직철근 간격', slug='kgs_rebar_spacing_v',
-                                             unit=Distance.m, value=0.30, min_value=0.0)
-        self.kgs_foundation_height = NumField('KGS 기초 높이', slug='kgs_foundation_height',
-                                               unit=Distance.m, value=0.58, min_value=0.0)
-        self.kgs_backfill_depth = NumField('KGS 기초 되메우기 깊이', slug='kgs_backfill_depth',
-                                            unit=Distance.m, value=0.50, min_value=0.0)
-        self.kgs_foundation_thickness = NumField('KGS 기초 두께', slug='kgs_foundation_thickness',
-                                                  unit=Distance.m, value=0.36, min_value=0.0)
 
-        self.n_vehicles = IntField('차량 수', slug='n_vehicles', value=KR_STATION_OPS['num_vehicles'])
-        self.n_fuelings = NumField('1일 차량당 충전 횟수', slug='n_fuelings', value=KR_STATION_OPS['daily_fuelings'])
-        self.n_vehicle_days = NumField('차량 운행 일수', slug='n_vehicle_days', value=KR_STATION_OPS['vehicle_days'])
+        # The QRA wall block is the single user-facing source for the
+        # independent RC-wall M1-M3 load chain.  The numerical M2 controls
+        # live here as advanced analysis settings, not on the UO form.
+        self.wall_analysis_enabled = BoolField(
+            'RC 방호벽 M1~M7 해석', slug='wall_analysis_enabled', value=False)
+        self.wall_distance_sweep = NumListField(
+            'M1 거리 스윕', slug='wall_distance_sweep',
+            value=[5, 10, 15, 20, 25, 30])
+        self.wall_m2_shape_ratio = NumField(
+            'M2 Duvall 형상비 r', slug='wall_m2_shape_ratio',
+            value=1.5, min_value=1.0000001)
+        self.wall_m2_time_step = NumField(
+            'M2 시간이력 간격 dt', slug='wall_m2_time_step',
+            unit=Time.sec, value=0.0001, min_value=0.0)
+
+        self.n_vehicles = IntField('차량 수', slug='n_vehicles', value=STATION_OPS['num_vehicles'])
+        self.n_fuelings = NumField('1일 차량당 충전 횟수', slug='n_fuelings', value=STATION_OPS['daily_fuelings'])
+        self.n_vehicle_days = NumField('차량 운행 일수', slug='n_vehicle_days', value=STATION_OPS['vehicle_days'])
 
         self.mass_flow_leak = ChoiceField('누출 크기', slug='mass_flow_leak', choices=LeakSizeType, value=LeakSizeType.ld01)
         self.mass_flow = NumField('누출 질량유량', slug='mass_flow', unit=MassFlow.kgs, value=None)  # if unchoked
@@ -518,7 +480,7 @@ class State(ModelBase):
 
         self.overp_method = ChoiceField('과압 계산 방법', slug='overp_method', choices=OverpressureType,
                                                value=OverpressureType.bst)
-        self.mach_speed = ChoiceField('마하 화염 속도', slug='mach_speed', choices=MachSpeed, value=MachSpeed.s0d35)
+        self.mach_speed = ChoiceField('마하 화염 속도', slug='mach_speed', choices=MachSpeed, value=MachSpeed.s5d2)
         self.tnt_factor = NumField('TNT 등가 계수', slug='tnt_factor', value=0.03)
         self.thermal_probit = ChoiceField('열복사 프로빗 모델', slug='thermal_probit', choices=ThermalProbitModel,
                                           value=ThermalProbitModel.eis)
@@ -605,6 +567,25 @@ class State(ModelBase):
 
     # ==============================
     # ==== PARAMETER VALIDATION ====
+    def _restore_wall_inputs(self, data: dict):
+        # Old files can contain obsolete strength entry limits. Preserve the
+        # user value for explicit material-domain validation;
+        # never silently substitute the previous/default value on load.
+        limits = {key: (spec[1], spec[2]) for key, spec in QRA_WALL_BOUNDS.items()}
+        limits.update(wall_m2_shape_ratio=(1.0000001, np.inf),
+                      wall_m2_time_step=(0.0, np.inf))
+        limits['wall_concrete_fc'] = (0.0, np.inf)  # Free entry; preflight explains model support.
+        for key, (lower, upper) in limits.items():
+            field = getattr(self, key)
+            field._min_value, field._max_value = lower, upper
+            raw = data[key]['value']
+            # NumField setters reject out-of-range values; importing must
+            # retain them so the user sees and corrects the offending input.
+            field._value = None if raw is None else float(raw)
+            field.changed_by_model.notify(field)
+        self.wall_distance_sweep._value = deepcopy(data['wall_distance_sweep']['value'])
+        self.wall_distance_sweep.changed_by_model.notify(self.wall_distance_sweep)
+
     def check_valid(self) -> ValidationResponse:
         """Validates parameter values in form-wide manner. For example, validation of a parameter which depends on another parameter
         is done here.
@@ -675,6 +656,38 @@ class State(ModelBase):
         if self.humidity.is_null:
             return ValidationResponse(InputStatus.ERROR,
                                       'Enter site relative humidity')
+
+        if self.wall_analysis_enabled.value:
+            if not self.wall_length.is_null and (
+                    not np.isfinite(self.wall_length.value_raw) or self.wall_length.value_raw <= 0):
+                return ValidationResponse(InputStatus.ERROR, '실제 방호벽 길이는 양수로 입력하거나 비워두세요')
+            if self.fuel_mix.value != FuelMixType.h2:
+                return ValidationResponse(
+                    InputStatus.ERROR,
+                    'RC 방호벽 M1~M7 해석은 수소(H2)만 지원합니다')
+            if self.overp_method.value != OverpressureType.bst:
+                return ValidationResponse(
+                    InputStatus.ERROR,
+                    'RC 방호벽 M1~M3 하중 연결은 BST 과압 방법에서만 사용할 수 있습니다')
+            for field, label in (
+                    (self.wall_x, '방호벽 거리'),
+                    (self.wall_width, '방호벽 폭'),
+                    (self.wall_height, '방호벽 높이'),
+                    (self.wall_thickness, '방호벽 두께'),
+                    (self.wall_concrete_fc, '콘크리트 설계 기준 강도'),
+                    (self.wall_damping_percent, '감쇠비'),
+                    (self.wall_distance_sweep, 'M1 거리 스윕'),
+                    (self.wall_m2_shape_ratio, 'M2 형상비 r'),
+                    (self.wall_m2_time_step, 'M2 시간이력 간격 dt')):
+                if field.value is None or (isinstance(field.value, (list, tuple)) and not field.value):
+                    return ValidationResponse(InputStatus.ERROR, f'{label}을 입력하세요')
+            try:
+                keys = (*QRA_WALL_BOUNDS, 'wall_m2_shape_ratio',
+                        'wall_m2_time_step', 'wall_distance_sweep')
+                validate_qra_wall_inputs({key: getattr(self, key).value_raw for key in keys},
+                                        load_controls=True)
+            except ValueError as exc:
+                return ValidationResponse(InputStatus.ERROR, str(exc))
 
         return ValidationResponse(InputStatus.GOOD, '')
 
@@ -871,11 +884,11 @@ class State(ModelBase):
         if self.fuel_mix.value != FuelMixType.h2:
             return
         if self.h2_pressure.value == H2PressureType.bar700:
-            self.rel_p.value = KR_700BAR_REL_PRES_PA / 1e6
-            self.rel_t.value = KR_700BAR_REL_TEMP_K
+            self.rel_p.value = REL_PRES_700BAR_PA / 1e6
+            self.rel_t.value = REL_TEMP_700BAR_K
         else:
-            self.rel_p.value = KR_350BAR_REL_PRES_PA / 1e6
-            self.rel_t.value = KR_350BAR_REL_TEMP_K
+            self.rel_p.value = REL_PRES_350BAR_PA / 1e6
+            self.rel_t.value = REL_TEMP_350BAR_K
 
     def set_fuel_specific_parameters(self):
         """Resets component counts, leak frequencies, ignition data, probit to match selected fuel and phase.
@@ -910,14 +923,13 @@ class State(ModelBase):
             self.n_extra2.value = n_extra2
 
         if species == FuelMixType.h2 and phase in [PhaseType.sliq, PhaseType.svap]:
-            # KGS FP217 기준 액화수소 충전소
-            from hyram.qra.defaults.component_counts import kr_h2_liquid_component_counts as _klc
-            _set_counts(n_compressors=0,
-                        n_vessels=_klc['vessel'], n_valves=_klc['valve'],
-                        n_instruments=_klc['instrument'], n_joints=0,
-                        n_hoses=_klc['hose'], n_filters=0,
-                        pipe_l=_klc['pipe'], n_flanges=_klc['flange'],
-                        n_exchangers=0, n_vaporizers=0, n_arms=0, n_extra1=0, n_extra2=0)
+            counts = get_hyram_kr_h2_component_counts(phase)
+            _set_counts(n_compressors=counts['compressor'], n_vessels=counts['vessel'],
+                        n_valves=counts['valve'], n_instruments=counts['instrument'],
+                        n_joints=counts['joint'], n_hoses=counts['hose'],
+                        n_filters=counts['filter'], pipe_l=counts['pipe'],
+                        n_flanges=0, n_exchangers=0, n_vaporizers=0, n_arms=0,
+                        n_extra1=0, n_extra2=0)
 
         elif species == FuelMixType.ch4:
             if phase == PhaseType.fluid:
@@ -932,13 +944,11 @@ class State(ModelBase):
                         pipe_l=30, n_flanges=8, n_exchangers=0, n_vaporizers=0, n_arms=0, n_extra1=0, n_extra2=0)
 
         else:
-            # KGS FP216 기준 350 bar 압축수소 충전소 (GH2, 혼합가스 포함)
-            from hyram.qra.defaults.component_counts import kr_h2_gas_350bar_component_counts
-            _kc350 = kr_h2_gas_350bar_component_counts
-            _set_counts(n_compressors=_kc350['compressor'], n_vessels=_kc350['vessel'],
-                        n_valves=_kc350['valve'], n_instruments=_kc350['instrument'],
-                        n_joints=_kc350['joint'], n_hoses=_kc350['hose'],
-                        n_filters=_kc350['filter'], pipe_l=_kc350['pipe'],
+            counts = get_hyram_kr_h2_component_counts()
+            _set_counts(n_compressors=counts['compressor'], n_vessels=counts['vessel'],
+                        n_valves=counts['valve'], n_instruments=counts['instrument'],
+                        n_joints=counts['joint'], n_hoses=counts['hose'],
+                        n_filters=counts['filter'], pipe_l=counts['pipe'],
                         n_flanges=0, n_exchangers=0, n_vaporizers=0, n_arms=0, n_extra1=0, n_extra2=0)
 
         # update thermal harm probit
@@ -1207,6 +1217,48 @@ class State(ModelBase):
 
         """
         # Verify all parameters present. Must account for new/revised params.
+        # Files produced before the Korean station/wall extension do not have
+        # these fields.  Supply only those known extension defaults; missing
+        # legacy/core fields must still fail in ModelBase so truncated files
+        # are never silently accepted.
+        data = deepcopy(data)
+        defaults = self.to_dict()
+        # A short-lived HyRAM-KR build derived this key from the translated
+        # label.  Accept that spelling, but normalize it immediately so the
+        # next save uses the stable upstream key.
+        translated_abs_pressure_key = '절대_압력_여부'
+        if ('fluid_pressure_is_absolute' not in data
+                and translated_abs_pressure_key in data):
+            data['fluid_pressure_is_absolute'] = data.pop(translated_abs_pressure_key)
+        if 'fluid_pressure_is_absolute' in data:
+            data['fluid_pressure_is_absolute']['slug'] = 'fluid_pressure_is_absolute'
+
+        extension_keys = {
+            'station_storage_x', 'station_dispenser_x', 'station_vehicle_x',
+            'leak_source',
+            'wall_x', 'wall_width', 'wall_length', 'wall_height',
+            'wall_thickness', 'wall_concrete_fc', 'wall_damping_percent',
+            'wall_concrete_ft', 'wall_concrete_fr', 'wall_concrete_fv',
+            'wall_mix_cement', 'wall_mix_water', 'wall_mix_sand',
+            'wall_mix_gravel', 'wall_rebar_ratio', 'wall_rebar_fy',
+            'wall_analysis_enabled', 'wall_distance_sweep',
+            'wall_m2_shape_ratio', 'wall_m2_time_step',
+        }
+        if 'h2_pressure' not in data:
+            pressure = data.get('rel_p', {}).get('value')
+            pressure_choice = H2PressureType.bar700
+            if pressure is not None:
+                pressure_choice = min(
+                    ((REL_PRES_350BAR_PA, H2PressureType.bar350),
+                     (REL_PRES_700BAR_PA, H2PressureType.bar700)),
+                    key=lambda item: abs(float(pressure) - item[0]),
+                )[1]
+            data['h2_pressure'] = deepcopy(defaults['h2_pressure'])
+            data['h2_pressure']['value'] = pressure_choice
+        for key in extension_keys:
+            if key not in data:
+                data[key] = deepcopy(defaults[key])
+
         old_sync_conc_val = self._sync_conc_and_freqs
         self._sync_conc_and_freqs = False
 
@@ -1216,19 +1268,13 @@ class State(ModelBase):
         if 'analysis_name' not in data:
             data['analysis_name'] = self.analysis_name.to_dict()
 
-        # KGS 판정 입력이 추가되기 전에 생성된 저장파일도 열 수
-        # 있도록 새 필드는 현재 모델의 기본값으로 보완한다.
-        kgs_fields = [field for field in self.fields if field.slug.startswith('kgs_')]
-        for field in kgs_fields:
-            if field.slug not in data:
-                data[field.slug] = field.to_dict()
-
         self.jet_flame_points = deepcopy(data['jet_flame_points'])
         self.uo_points = deepcopy(data['uo_points'])
         self.occupant_data = deepcopy(data['occupant_data'])
         self.ignition_data = deepcopy(data['ignition_data'])
 
         super()._from_dict(data)
+        self._restore_wall_inputs(data)
 
         # do the update manually
         self._sync_conc_and_freqs = old_sync_conc_val

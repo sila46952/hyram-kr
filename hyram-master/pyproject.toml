@@ -27,9 +27,9 @@ maintainers = [
 ]
 description = "Hydrogen Plus Other Alternative Fuels Risk Assessment Models Python Package"
 readme = "./src/hyram/README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 keywords = ["hydrogen", "methane", "propane", "flame", "plume", "jet", "overpressure", "quantitative risk assessment", "risk"]
-license = "GPL-3.0-only"
+license = {text = "GPL-3.0-only"}
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Programming Language :: Python :: 3 :: Only"
@@ -47,3 +47,6 @@ version = {attr = "hyram.__version__"}
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["hyram*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "gui/src"]

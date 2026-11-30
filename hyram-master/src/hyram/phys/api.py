@@ -918,6 +918,7 @@ def compute_overpressure(method: str, locations,
                          overp_xlims=None, overp_ylims=None, overp_zlims=None,
                          impulse_contours=None,
                          impulse_xlims=None, impulse_ylims=None, impulse_zlims=None,
+                         rc_wall_load_options=None,
                          ):
     """
     Calculate the overpressure and impulse at a specified locations
@@ -1002,6 +1003,14 @@ def compute_overpressure(method: str, locations,
 
     impulse_xlims : tuple/list, None, optional
         Impulse plot x limits: (x_min, x_max). Default is None to use automatic limits.
+
+    rc_wall_load_options : dict or None, optional
+        When supplied for the BST method, run the independent HyRAM-KR
+        M1->M2->M3 wall-load chain against this same in-memory BST model.
+        Required keys are wall_distance_m, wall_width_m, wall_height_m,
+        shape_ratio_r, and m2_time_step_s. Optional distance_sweep_m adds
+        the M1 peak/impulse versus distance plot. Optional
+        plot_filename_prefix makes per-case result plots unique.
 
     impulse_ylims : tuple/list, None, optional
         Impulse plot y limits: (y_min, y_max). Default is None to use automatic limits.
@@ -1114,4 +1123,48 @@ def compute_overpressure(method: str, locations,
         'flam_or_det_mass': flam_or_det_mass,
         'tnt_mass': tnt_mass
     }
+    if rc_wall_load_options is not None:
+        if method != 'bst':
+            raise ValueError('HyRAM-KR RC wall load analysis requires BST')
+        if not isinstance(rc_wall_load_options, dict):
+            raise TypeError('rc_wall_load_options must be a dictionary')
+        from hyram.rc_wall.pipeline import run_load_chain_from_hyram_bst_model
+        wall_plot_prefix = rc_wall_load_options.get(
+            'plot_filename_prefix', 'rc_wall')
+        wall_chain_options = {
+            key: value for key, value in rc_wall_load_options.items()
+            if key not in ('plot_filename_prefix', 'selected_equipment', 'wall_length_m')}
+        selected_equipment = rc_wall_load_options.get('selected_equipment')
+        if selected_equipment is not None and not origin_at_orifice:
+            raise ValueError('Selected equipment requires origin_at_orifice=True')
+        wall_result = run_load_chain_from_hyram_bst_model(
+            bst_model=over_pressure_model,
+            **wall_chain_options,
+        )
+        wall_payload = wall_result.to_dict()
+        wall_payload['origin_assumption'] = (
+            'SELECTED_EQUIPMENT_IS_EXPLOSION_ORIGIN' if selected_equipment else 'BST_MODEL_ORIGIN')
+        wall_payload['selected_equipment'] = selected_equipment
+        wall_payload['wall_length_m'] = rc_wall_load_options.get('wall_length_m')
+        wall_payload['distance_reference'] = 'explosion_origin_to_wall'
+        if wall_result.status == 'OK':
+            from hyram.rc_wall.scenario_plot import write_scenario_plot
+            wall_payload['scenario_plot_filepath'] = write_scenario_plot(
+                over_pressure_model, release_fluid.P,
+                wall_chain_options['wall_distance_m'],
+                wall_chain_options['wall_width_m'], output_dir, wall_plot_prefix,
+                selected_equipment=selected_equipment,
+                wall_length_m=rc_wall_load_options.get('wall_length_m'))
+            from hyram.rc_wall.pipeline import (
+                write_distance_sweep_plot, write_load_history_plot)
+            wall_payload['pressure_time_history_plot_filepath'] = (
+                write_load_history_plot(
+                    wall_result, output_dir,
+                    filename_prefix=wall_plot_prefix))
+            if wall_result.m1_distance_sweep is not None:
+                wall_payload['distance_sweep_plot_filepath'] = (
+                    write_distance_sweep_plot(
+                        wall_result.m1_distance_sweep, output_dir,
+                        filename_prefix=wall_plot_prefix))
+        results['rc_wall_load'] = wall_payload
     return results

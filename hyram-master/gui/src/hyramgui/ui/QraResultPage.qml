@@ -27,33 +27,68 @@ ResultPage
     property int sectionWCalc: resultContainer.width * 0.94;
     property int sectionW: 1130 > sectionWCalc ? 1130 : sectionWCalc;
     property int datatableW: 1120;
+    property var structuralPlotFiles: []
+
+    Timer {
+        id: structurePoll
+        interval: 3000
+        repeat: true
+        running: false
+        onTriggered: {
+            refreshStructure()
+        }
+    }
+
+    function refreshStructure() {
+        let message = pyform.qra_rc_structure_status;
+        cancelStructure.visible = pyform.qra_rc_structure_cancelable;
+        resumeStructure.visible = pyform.qra_rc_structure_resumable;
+        rcStructureStatus.text = message;
+        let files = JSON.parse(pyform.qra_rc_structure_plots);
+        if (JSON.stringify(files) !== JSON.stringify(structuralPlotFiles))
+            structuralPlotFiles = files;
+        if (message.indexOf('진행 중') >= 0) {
+            status.text = 'QRA 완료 / 구조해석 진행 중';
+            status.color = color_progress;
+            structurePoll.start();
+        } else {
+            if (message.indexOf('미완료') >= 0) structurePoll.start();
+            else structurePoll.stop();
+            status.text = message.indexOf('미완료') >= 0 ? 'QRA 완료 / 구조해석 미완료' : '완료';
+            status.color = message.indexOf('미완료') >= 0 ? color_danger : color_success;
+        }
+    }
 
     /**
      * Updates result data conditionally, based on analysis type. Also displays error/warning if found.
      */
     function updateContent()
     {
+        structurePoll.stop();
         // reset all sections
+        cancelStructure.text = "구조해석 취소";
         let thermalPlots = [thermalPlot1, thermalPlot2, thermalPlot3, thermalPlot4, thermalPlot5];
         thermalPlots.forEach((img, i) => clearImage(img));
 
         let impulsePlots = [impulsePlot1, impulsePlot2, impulsePlot3, impulsePlot4, impulsePlot5];
         impulsePlots.forEach((img, i) => clearImage(img));
 
-        clearImage(krInterpretation);
-        clearImage(krConcentricPlot);
-        clearImage(krFlameComparison);
-        clearImage(krStationLayout);
-        clearImage(krKgsCompliance);
-        clearImage(krEquipmentStructuralResults);
-        clearImage(krWallStructuralSensitivity);
-
         let overpPlots = [overpPlot1, overpPlot2, overpPlot3, overpPlot4, overpPlot5];
         overpPlots.forEach((img, i) => clearImage(img));
+
+        clearImage(rcWallDistancePlot);
+        clearImage(rcWallScenarioPlot);
+        rcWallScenarioPlot.visible = false;
+        clearImage(rcWallPressureTimePlot);
+        rcWallDistancePlot.visible = false;
+        rcWallPressureTimePlot.visible = false;
 
         paramSection.visible = false;
         errorSection.visible = false;
         cancellationSection.visible = false;
+        rcWallSection.visible = false;
+        rcStructureSection.visible = false;
+        structuralPlotFiles = [];
 
         descrip.text = "";
 
@@ -129,6 +164,16 @@ ResultPage
         Utils.showBasicParam(n_arms, pyform.n_arms);
         Utils.showBasicParam(n_extra1, pyform.n_extra1);
         Utils.showBasicParam(n_extra2, pyform.n_extra2);
+        Utils.showBasicParam(wall_analysis_enabled, pyform.wall_analysis_enabled);
+        Utils.showParam(wall_x, pyform.wall_x);
+        Utils.showParam(wall_width, pyform.wall_width);
+        Utils.showParam(wall_height, pyform.wall_height);
+        Utils.showParam(wall_thickness, pyform.wall_thickness);
+        Utils.showParam(wall_concrete_fc, pyform.wall_concrete_fc);
+        Utils.showParam(wall_damping_percent, pyform.wall_damping_percent);
+        Utils.showParam(wall_distance_sweep, pyform.wall_distance_sweep);
+        Utils.showParam(wall_m2_shape_ratio, pyform.wall_m2_shape_ratio);
+        Utils.showParam(wall_m2_time_step, pyform.wall_m2_time_step);
 
         mach_speed.visible = pyform.overp_method.value === 'bst';
         tnt_factor.visible = pyform.overp_method.value === 'tnt';
@@ -162,6 +207,15 @@ ResultPage
         resultSection.visible = true;
         status.text = "완료";
         status.color = color_success;
+        rcWallSection.visible = pyform.qra_rc_wall_available;
+        rcStructureSection.visible = pyform.qra_rc_structure_status !== '';
+        rcStructureStatus.text = pyform.qra_rc_structure_status;
+        structuralPlotFiles = JSON.parse(pyform.qra_rc_structure_plots);
+        if (pyform.qra_rc_structure_status.indexOf('미완료') >= 0) {
+            status.text = 'QRA 완료 / 구조해석 미완료';
+            status.color = color_danger;
+        }
+        refreshStructure();
 
         var thermalPlotPaths = JSON.parse(pyform.qra_thermal_plots);
         thermalPlots.forEach((elem, i) => updateImage(elem, thermalPlotPaths[i]));
@@ -172,17 +226,9 @@ ResultPage
         var impulsePlotPaths = JSON.parse(pyform.qra_impulse_plots);
         impulsePlots.forEach((elem, i) => updateImage(elem, impulsePlotPaths[i]));
 
-        // KGS 시각화
-        updateImage(krInterpretation,              pyform.qra_kr_interpretation);
-        updateImage(krConcentricPlot,              pyform.qra_kr_concentric_plot);
-        updateImage(krFlameComparison,        pyform.qra_kr_flame_comparison);
-        updateImage(krStationLayout,               pyform.qra_kr_station_layout);
-        updateImage(krExtremeExplosionScenarios,      pyform.qra_kr_extreme_explosion_scenarios);
-        updateImage(krSegmentContribution,            pyform.qra_kr_segment_contribution);
-        updateImage(krFpComparison,                   pyform.qra_kr_fp_comparison);
-        updateImage(krKgsCompliance,                  pyform.qra_kr_kgs_compliance_plot);
-        updateImage(krEquipmentStructuralResults,     pyform.qra_kr_equipment_structural_results);
-        updateImage(krWallStructuralSensitivity,      pyform.qra_kr_wall_structural_sensitivity);
+        updateImage(rcWallDistancePlot, pyform.qra_rc_wall_distance_plot);
+        updateImage(rcWallScenarioPlot, pyform.qra_rc_wall_scenario_plot);
+        updateImage(rcWallPressureTimePlot, pyform.qra_rc_wall_pressure_time_plot);
 
         // updateHeight();
     }
@@ -437,6 +483,19 @@ ResultPage
                             ResultParamText { id: n_extra1; }
                             ResultParamText { id: n_extra2; }
                         }
+                        Column {
+                            width: 250
+                            ResultParamText { id: wall_analysis_enabled; }
+                            ResultParamText { id: wall_x; }
+                            ResultParamText { id: wall_width; }
+                            ResultParamText { id: wall_height; }
+                            ResultParamText { id: wall_thickness; }
+                            ResultParamText { id: wall_concrete_fc; }
+                            ResultParamText { id: wall_damping_percent; }
+                            ResultParamText { id: wall_distance_sweep; }
+                            ResultParamText { id: wall_m2_shape_ratio; }
+                            ResultParamText { id: wall_m2_time_step; }
+                        }
                     }
                     VSpacer {
                         height: 5
@@ -545,211 +604,140 @@ ResultPage
                         Layout.preferredHeight: 20
                     }
 
-                    // 분석 결과 해석(PLL/FAR/AIR 판정) — 결과 화면에서 제거 (SimImage id 유지)
-                    SimImage { id: krInterpretation; visible: false; height: 0 }
-
-                    Item { Layout.preferredHeight: 10 }
-
                     CollapsibleSection {
-                        id: krZoneSection
+                        id: rcWallSection
                         w: sectionW
-                        title: "KGS 위험 구역 동심원도"
+                        title: "RC 방호벽 M1–M3 하중 결과"
                         titleFontSize: labelFontSize + 2;
                         asHeader: true
                         startOpen: true
+                        visible: false
 
                         ColumnLayout {
-                            parent: krZoneSection.containerRef
+                            parent: rcWallSection.containerRef
                             Layout.leftMargin: 5
 
-                            SimImage {
-                                id: krConcentricPlot
-                                height: 600
-                                visible: pyform && pyform.qra_kr_concentric_plot !== ""
+                            Caption {
+                                text: "선택한 누출 크기의 HyRAM+ BST → M1 → M2 → M3 결과"
                             }
-                        }
-                    }
 
-                    Item { Layout.preferredHeight: 10 }
-
-                    // 누출 크기별 제트화염 비교도 — 결과 화면에서 제거 (SimImage id 유지)
-                    SimImage { id: krFlameComparison; visible: false; height: 0 }
-
-                    Item { Layout.preferredHeight: 10 }
-
-                    CollapsibleSection {
-                        id: krStationSection
-                        w: sectionW
-                        title: "충전소 위험 구역 통합 평면도"
-                        titleFontSize: labelFontSize + 2
-                        asHeader: true
-                        startOpen: true
-
-                        ColumnLayout {
-                            parent: krStationSection.containerRef
-                            Layout.leftMargin: 5
-
+                            Caption { text: "현재 입력 기반 과압 반경·방호벽 배치 (차폐효과·손상판정 아님)" }
                             SimImage {
-                                id: krStationLayout
-                                height: 620
-                                visible: pyform && pyform.qra_kr_station_layout !== ""
-                            }
-                        }
-                    }
-
-                    Item { Layout.preferredHeight: 10 }
-
-                    CollapsibleSection {
-                        id: krExtremeExplosionSection
-                        w: sectionW
-                        title: "극한 폭발 시나리오  |  차량 BLEVE · 저장탱크 파열 · 밀폐공간 누적폭발"
-                        titleFontSize: labelFontSize + 2
-                        asHeader: true
-                        startOpen: true
-
-                        ColumnLayout {
-                            parent: krExtremeExplosionSection.containerRef
-                            Layout.leftMargin: 5
-                            width: krExtremeExplosionSection.w
-
-                            SimImage {
-                                id: krExtremeExplosionScenarios
-                                height: 950
+                                id: rcWallScenarioPlot
                                 Layout.fillWidth: true
-                                visible: pyform && pyform.qra_kr_extreme_explosion_scenarios !== ""
+                                Layout.preferredHeight: 450
+                                height: 450
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 12
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Caption { text: "① 폭압–거리 (M1)" }
+                                    SimImage {
+                                        id: rcWallDistancePlot
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 545
+                                        Layout.preferredHeight: 350
+                                        height: 350
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Caption { text: "② 압력–시간 (M2→M3)" }
+                                    SimImage {
+                                        id: rcWallPressureTimePlot
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 545
+                                        Layout.preferredHeight: 350
+                                        height: 350
+                                    }
+                                }
+                            }
+
+                            DataTable {
+                                tableW: 900;
+                                tableH: 40 + 25 + 10;
+                                headerH: 40;
+                                nCols: 6;
+                                colW: 145;
+                                tableModelRef: rcWallTableModel
+                                headers: [ "누출 크기", "질량유량 (kg/s)", "M1 입사 peak (kPa)",
+                                           "M3 반사 peak (kPa)", "M1 임펄스 (Pa·s)", "상태" ]
+                                keys: [ 'leak', 'flow', 'incident', 'reflected', 'impulse', 'status' ]
+                                dataSourceCallback: function() { return pyform.qra_rc_wall_data; };
+
+                                tableViewRef.model: TableModel {
+                                    id: rcWallTableModel
+                                    TableModelColumn { display: "leak" }
+                                    TableModelColumn { display: "flow" }
+                                    TableModelColumn { display: "incident" }
+                                    TableModelColumn { display: "reflected" }
+                                    TableModelColumn { display: "impulse" }
+                                    TableModelColumn { display: "status" }
+                                }
                             }
                         }
                     }
 
-                    Item { Layout.preferredHeight: 10 }
-
                     CollapsibleSection {
-                        id: krKgsComplianceSection
+                        id: rcStructureSection
                         w: sectionW
-                        title: "KGS FP216/FP217 조항별 설치기준 판정"
+                        title: "RC 방호벽 M4–M7 연구용 구조해석 결과"
                         titleFontSize: labelFontSize + 2
                         asHeader: true
                         startOpen: true
-
+                        visible: false
                         ColumnLayout {
-                            parent: krKgsComplianceSection.containerRef
-                            Layout.leftMargin: 5
-                            width: krKgsComplianceSection.w
-
-                            SimImage {
-                                id: krKgsCompliance
-                                height: 950
-                                Layout.fillWidth: true
-                                visible: pyform && pyform.qra_kr_kgs_compliance_plot !== ""
+                            parent: rcStructureSection.containerRef
+                            Layout.fillWidth: true
+                            Caption { id: rcStructureStatus; text: "" }
+                            Button {
+                                id: cancelStructure
+                                text: "구조해석 취소"
+                                visible: false
+                                onClicked: {
+                                    if (pyform.cancel_rc_structure()) {
+                                        text = "취소 요청됨"
+                                    }
+                                    refreshStructure();
+                                }
+                            }
+                            Button {
+                                id: resumeStructure
+                                text: "저장된 입력으로 구조해석 재개"
+                                visible: false
+                                onClicked: {
+                                    if (pyform.resume_rc_structure()) {
+                                        text = "저장된 입력으로 구조해석 재개";
+                                        cancelStructure.text = "구조해석 취소";
+                                    } else {
+                                        text = "재개 불가: 작업 상태·저장 입력을 확인하세요";
+                                    }
+                                    refreshStructure();
+                                }
+                            }
+                            Repeater {
+                                model: structuralPlotFiles
+                                delegate: SimImage {
+                                    required property string modelData
+                                    Layout.preferredWidth: sectionW - 30
+                                    Layout.preferredHeight: (sectionW - 30) * 0.6
+                                    height: (sectionW - 30) * 0.6
+                                    Component.onCompleted: updateImage(this, modelData)
+                                }
                             }
                         }
                     }
-
-                    Item { Layout.preferredHeight: 10 }
-
-                    CollapsibleSection {
-                        id: krSegmentContributionSection
-                        w: sectionW
-                        title: "설비별 누출·폭발빈도 기여도  |  방호벽 손상 판정"
-                        titleFontSize: labelFontSize + 2
-                        asHeader: true
-                        startOpen: true
-
-                        ColumnLayout {
-                            parent: krSegmentContributionSection.containerRef
-                            Layout.leftMargin: 5
-                            width: krSegmentContributionSection.w
-
-                            SimImage {
-                                id: krSegmentContribution
-                                height: 850
-                                Layout.fillWidth: true
-                                visible: pyform && pyform.qra_kr_segment_contribution !== ""
-                            }
-                        }
-                    }
-
-                    Item { Layout.preferredHeight: 10 }
-
-                    CollapsibleSection {
-                        id: krFpComparisonSection
-                        w: sectionW
-                        title: "KGS FP216(제조식) vs FP217(저장식) 비교  |  누출빈도 · 폭발빈도 · 구조응답"
-                        titleFontSize: labelFontSize + 2
-                        asHeader: true
-                        startOpen: true
-
-                        ColumnLayout {
-                            parent: krFpComparisonSection.containerRef
-                            Layout.leftMargin: 5
-                            width: krFpComparisonSection.w
-
-                            SimImage {
-                                id: krFpComparison
-                                height: 850
-                                Layout.fillWidth: true
-                                visible: pyform && pyform.qra_kr_fp_comparison !== ""
-                            }
-                        }
-                    }
-
-                    Item { Layout.preferredHeight: 10 }
-
-                    CollapsibleSection {
-                        id: krEquipmentStructuralResultsSection
-                        w: sectionW
-                        title: "설비별 방호벽 구조응답  |  반사하중 · 변위 · 회전각 · 손상 판정"
-                        titleFontSize: labelFontSize + 2
-                        asHeader: true
-                        startOpen: true
-
-                        ColumnLayout {
-                            parent: krEquipmentStructuralResultsSection.containerRef
-                            Layout.leftMargin: 5
-                            width: krEquipmentStructuralResultsSection.w
-
-                            SimImage {
-                                id: krEquipmentStructuralResults
-                                height: 500
-                                Layout.fillWidth: true
-                                visible: pyform && pyform.qra_kr_equipment_structural_results !== ""
-                            }
-                        }
-                    }
-
-                    Item { Layout.preferredHeight: 10 }
-
-                    CollapsibleSection {
-                        id: krWallStructuralSensitivitySection
-                        w: sectionW
-                        title: "방호벽 구조응답 민감도  |  이격거리 · 두께 · 인장철근비"
-                        titleFontSize: labelFontSize + 2
-                        asHeader: true
-                        startOpen: true
-
-                        ColumnLayout {
-                            parent: krWallStructuralSensitivitySection.containerRef
-                            Layout.leftMargin: 5
-                            width: krWallStructuralSensitivitySection.w
-
-                            SimImage {
-                                id: krWallStructuralSensitivity
-                                height: 620
-                                Layout.fillWidth: true
-                                visible: pyform && pyform.qra_kr_wall_structural_sensitivity !== ""
-                            }
-                        }
-                    }
-
-                    // KGS 안전 이격 거리 자동 판정표 — 숨김 (SimImage id 유지)
-                    SimImage { id: krSafetyDistanceTable; visible: false; height: 0 }
-
-                    Item { Layout.preferredHeight: 10 }
 
                     CollapsibleSection {
                         id: scenarioSection
                         w: sectionW
                         title: "시나리오 순위"
+                        visible: false
                         titleFontSize: labelFontSize + 2;
                         asHeader: true
                         startOpen: true
@@ -786,6 +774,7 @@ ResultPage
                         id: scenarioDetailsSection
                         w: sectionW
                         title: "시나리오 상세"
+                        visible: false
                         titleFontSize: labelFontSize + 2;
                         asHeader: true
                         startOpen: true
@@ -852,6 +841,7 @@ ResultPage
                         id: cutSection
                         w: sectionW
                         title: "컷 셋"
+                        visible: false
                         titleFontSize: labelFontSize + 2;
                         asHeader: true
                         startOpen: true
@@ -903,6 +893,7 @@ ResultPage
                         id: thermalSection
                         w: sectionW
                         title: "열복사 영향"
+                        visible: false
                         titleFontSize: labelFontSize + 2;
                         asHeader: true
                         startOpen: true
@@ -971,6 +962,7 @@ ResultPage
                         id: overpSection
                         w: sectionW
                         title: "과압"
+                        visible: false
                         titleFontSize: labelFontSize + 2;
                         asHeader: true
                         startOpen: true
@@ -1039,6 +1031,7 @@ ResultPage
                         id: impulseSection
                         w: sectionW
                         title: "충격량"
+                        visible: false
                         titleFontSize: labelFontSize + 2;
                         asHeader: true
                         startOpen: true

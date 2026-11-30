@@ -72,14 +72,6 @@ class H2PressureType(BaseChoiceList):
     bar700 = 'bar700'
 
 
-class KgsCodeType(BaseChoiceList):
-    """수소 충전소의 공급방식에 따른 KGS 적용 기준 선택."""
-    keys = ['fp216', 'fp217']
-    labels = ['FP216 (제조식)', 'FP217 (저장식)']
-    fp216 = 'fp216'
-    fp217 = 'fp217'
-
-
 class LeakSourceType(BaseChoiceList):
     """누출 발생 지점 선택 (시각화 위험반경 원의 중심)"""
     keys = ['compressor', 'storage', 'dispenser', 'vehicle']

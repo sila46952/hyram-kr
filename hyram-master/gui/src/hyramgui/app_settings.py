@@ -35,6 +35,30 @@ root = logging.getLogger(f"{APPNAME}")
 root.setLevel(logging.DEBUG if DEBUG else logging.INFO)
 
 
+def create_default_session_dir():
+    """Create and mark a session inside the application's own data directory."""
+    from hyramgui.models.session_management import create_managed_session
+    return create_managed_session(DATA_DIR)
+
+
+def list_default_sessions(*, running_sessions=()):
+    """Inventory only app-managed default sessions with current/custom protection."""
+    from hyramgui.models.session_management import list_managed_sessions
+    return list_managed_sessions(
+        DATA_DIR,
+        current_session=(SESSION_DIR if not USER_SET_SESSION_DIR else None),
+        running_sessions=running_sessions,
+        user_selected_session=(SESSION_DIR if USER_SET_SESSION_DIR else None))
+
+
+def plan_default_session_retention(policy=None, *, running_sessions=(), now=None):
+    """Return a non-destructive retention plan; the default policy is disabled."""
+    from hyramgui.models.session_management import RetentionPolicy, plan_retention
+    policy = RetentionPolicy() if policy is None else policy
+    return plan_retention(list_default_sessions(running_sessions=running_sessions),
+                          policy, now=now)
+
+
 def init():
     """ Finishes initializing app-specific and derived settings and loads config file. """
     if IS_WINDOWS:
@@ -76,7 +100,7 @@ def init():
     # Create/set defaults if config processing not available or failed
     if SESSION_DIR in [None, ""]:
         # Not user-set so create default directory
-        SESSION_DIR = helpers.init_session_dir(parent_dir=DATA_DIR)
+        SESSION_DIR = create_default_session_dir()
 
     log_dir = SESSION_DIR
 

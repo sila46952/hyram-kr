@@ -238,8 +238,7 @@ def do_physics_analysis(analysis_id, params: dict, global_status_dict: dict):
                                                  impulse_xlims=impulse_xlims,
                                                  impulse_ylims=impulse_ylims,
                                                  impulse_zlims=impulse_zlims,
-                                                 create_overpressure_plot=True, output_dir=output_dir, verbose=verbose
-                                                 )
+                                                 create_overpressure_plot=True, output_dir=output_dir, verbose=verbose)
                 results['status'] = 1
                 results['output_dir'] = output_dir
                 results['data'] = data

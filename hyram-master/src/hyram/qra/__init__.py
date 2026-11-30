@@ -14,9 +14,6 @@ from . import defaults
 from . import effects
 from . import event_tree
 from . import ignition_probs
-from . import kgs_compliance
-from . import kr_scenarios
-from . import kr_segment_risk
 from . import pipe_size
 from . import probits
 from . import risk

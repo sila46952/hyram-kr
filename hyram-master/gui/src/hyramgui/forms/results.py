@@ -164,6 +164,18 @@ class AnalysisResultsForm(ResultsForm):
     n_fuelings = Property(NumFormField, fget=lambda self: self._n_fuelings)
     n_vehicle_days = Property(NumFormField, fget=lambda self: self._n_vehicle_days)
 
+    # QRA RC-wall inputs (the single source for the M1-M3 bridge)
+    wall_analysis_enabled = Property(BoolFormField, fget=lambda self: self._wall_analysis_enabled)
+    wall_x = Property(NumFormField, fget=lambda self: self._wall_x)
+    wall_width = Property(NumFormField, fget=lambda self: self._wall_width)
+    wall_height = Property(NumFormField, fget=lambda self: self._wall_height)
+    wall_thickness = Property(NumFormField, fget=lambda self: self._wall_thickness)
+    wall_concrete_fc = Property(NumFormField, fget=lambda self: self._wall_concrete_fc)
+    wall_damping_percent = Property(NumFormField, fget=lambda self: self._wall_damping_percent)
+    wall_distance_sweep = Property(NumListFormField, fget=lambda self: self._wall_distance_sweep)
+    wall_m2_shape_ratio = Property(NumFormField, fget=lambda self: self._wall_m2_shape_ratio)
+    wall_m2_time_step = Property(NumFormField, fget=lambda self: self._wall_m2_time_step)
+
     n_compressors = Property(IntFormField, fget=lambda self: self._n_compressors)
     n_vessels = Property(IntFormField, fget=lambda self: self._n_vessels)
     n_valves = Property(IntFormField, fget=lambda self: self._n_valves)
@@ -594,93 +606,204 @@ class AnalysisResultsForm(ResultsForm):
         result = res.get('impulse_plot_files', [])
         return json.dumps(result)
 
-    @Property(str)
-    def qra_kr_concentric_plot(self):
-        """KGS 위험 구역 동심원도 파일 경로."""
-        res = self._qra_result()
-        return res.get('kr_concentric_plot', '') or ''
+    @Property(bool)
+    def qra_rc_wall_available(self):
+        """Whether the QRA-owned M1-M3 wall bridge returned cases."""
+        wall = self._qra_result().get('rc_wall_loads')
+        return isinstance(wall, dict) and bool(wall.get('cases'))
 
     @Property(str)
-    def qra_kr_flame_comparison(self):
-        """누출 크기별 제트화염 비교도 파일 경로."""
-        res = self._qra_result()
-        return res.get('kr_flame_comparison', '') or ''
+    def qra_rc_wall_data(self):
+        """Format the selected QRA leak-size M1-M3 result for the table."""
+        wall = self._qra_result().get('rc_wall_loads') or {}
+        rows = []
+        for case in wall.get('cases', []):
+            load = case.get('rc_wall_load') or {}
+            m1 = load.get('m1') or {}
+            m3 = load.get('m3') or {}
+            reflected = m3.get('reflected_pressure_pa') or []
+            rows.append({
+                'leak': f"{case.get('leak_size_percent', '')}%",
+                'flow': f"{case.get('mass_flow_rate_kg_s', 0.0):.3e}",
+                'incident': f"{m1.get('incident_peak_pa', 0.0) / 1000.0:.3f}",
+                'reflected': f"{max(reflected) / 1000.0:.3f}" if reflected else '',
+                'impulse': f"{m1.get('positive_impulse_pa_s', 0.0):.3e}",
+                'status': str(load.get('status', '')),
+            })
+        return json.dumps(rows)
 
-    # qra_kr_blast_overpressure_scenario: 결과 화면에서 제거
-
-    @Property(str)
-    def qra_kr_station_layout(self):
-        """충전소 통합 평면도 파일 경로."""
-        res = self._qra_result()
-        return res.get('kr_station_layout', '') or ''
-
-    @Property(str)
-    def qra_kr_extreme_explosion_scenarios(self):
-        """극한 폭발 시나리오 (BLEVE / 저장탱크 파열 / 밀폐공간 누적폭발) 시각화 파일 경로."""
-        res = self._qra_result()
-        return res.get('kr_extreme_explosion_scenarios', '') or ''
-
-    @Property(str)
-    def qra_kr_pll_contribution(self):
-        """누출 시나리오별 PLL 기여도 파이차트 파일 경로."""
-        res = self._qra_result()
-        return res.get('kr_pll_contribution', '') or ''
-
-    @Property(str)
-    def qra_kr_safety_distance_table(self):
-        """KGS 안전 이격 거리 자동 판정표 파일 경로."""
-        res = self._qra_result()
-        return res.get('kr_safety_distance_table', '') or ''
+    def _qra_rc_wall_plot_path(self, key):
+        """Return a plot path from the selected wall-load case, if present."""
+        wall = self._qra_result().get('rc_wall_loads') or {}
+        cases = wall.get('cases') or []
+        if not cases:
+            return ''
+        load = cases[0].get('rc_wall_load') or {}
+        value = load.get(key)
+        return str(value) if value else ''
 
     @Property(str)
-    def qra_kr_interpretation(self):
-        """분석 결과 해석 카드 (PLL/FAR/AIR 판정 + 종합 의견) 파일 경로."""
-        res = self._qra_result()
-        return res.get('kr_interpretation', '') or ''
+    def qra_rc_wall_scenario_plot(self):
+        """Current selected load case, independent of structural completion."""
+        return self._qra_rc_wall_plot_path('scenario_plot_filepath')
 
     @Property(str)
-    def qra_kr_segment_contribution(self):
-        """설비 구간별 위험 기여도와 캔틸레버 SDOF 판정 파일 경로."""
-        res = self._qra_result()
-        return res.get('kr_segment_contribution', '') or ''
+    def qra_rc_wall_distance_plot(self):
+        """M1 pressure/impulse-versus-distance plot for the selected case."""
+        return self._qra_rc_wall_plot_path('distance_sweep_plot_filepath')
 
     @Property(str)
-    def qra_kr_equipment_structural_results(self):
-        """설비별 반사하중·변위·회전각·손상판정 결과표 파일 경로."""
-        res = self._qra_result()
-        return res.get('kr_equipment_structural_results', '') or ''
+    def qra_rc_wall_pressure_time_plot(self):
+        """M2 incident/M3 reflected pressure-time plot for the selected case."""
+        return self._qra_rc_wall_plot_path('pressure_time_history_plot_filepath')
 
     @Property(str)
-    def qra_kr_wall_structural_sensitivity(self):
-        """이격거리·두께·철근비 구조응답 민감도 파일 경로."""
-        res = self._qra_result()
-        return res.get('kr_wall_structural_sensitivity', '') or ''
+    def qra_rc_structure_status(self):
+        result = AnalysisResultsForm._current_rc_structure_result(self)
+        if not result:
+            return ('RC 방호벽 구조해석 결과가 없습니다. QRA 입력의 '
+                    '「RC 방호벽 구조응답 → 사용」을 선택하고 분석해야 그래프가 생성됩니다. '
+                    '이미 완료된 일반 QRA 결과에는 RC 그래프가 추가되지 않습니다.')
+        if result.get('status') != 'PASS':
+            partial_note = ''
+            if result.get('partial_graphs_available'):
+                partial_note = ('\n계산 완료된 ' + result['completed_stage']
+                    + ' 단계 그래프를 표시합니다. 후속 평가 미완료이며 최종 손상·안전 판정이 아닙니다.')
+            if result.get('status') == 'BUSY':
+                return '구조해석 미완료: 다른 구조해석이 실행 중입니다. 완료 또는 취소 후 다시 분석해 주세요.' + partial_note
+            if result.get('status') == 'CANCELED':
+                return '구조해석 미완료: 사용자 요청으로 취소되었습니다. QRA 하중 결과는 유지됩니다.' + partial_note
+            if result.get('status') == 'RUNNING':
+                from hyramgui.models.rc_worker_health import progress_note
+                return ('M1–M3 하중 계산 완료 / M4–M7 구조해석 진행 중'
+                        + progress_note(result.get('log_path')) + partial_note)
+            return f"구조해석 미완료: {result.get('status')} / {result.get('error_code')}" + partial_note
+        m7 = result.get('m7') or {}
+        from hyram.rc_wall.applicability import applicability_text
+        applicability_note = applicability_text(result.get('applicability_assessment'))
+        crack = result.get('cracking_assessment') or {}
+        cracked = crack.get('threshold_reached')
+        crack_text = ('균열 개시 기준 도달(계산 모델)' if cracked is True else
+                      '균열 개시 기준 미도달(계산 모델)' if cracked is False else
+                      '균열 개시 평가 자료 없음')
+        integrated = m7.get('integrated_assessment_status', 'CONFIG_REQUIRED')
+        integrated_text = ('통합 손상등급 미확정' if integrated != 'OK' else
+                           '통합 손상등급: 적용 정책 결과 참조')
+        damping = result.get('damping_ratio')
+        damping_text = f"{damping*100:g}%" if damping is not None else "결과 그래프 참조"
+        concrete = result.get('concrete_model') or {}
+        material_note = (f"\nfck={concrete['fck_mpa']:g} MPa · fib MC2010/Sargin · "
+                         "추정 평균강도·골재계수 1 사용 · 폭발 실험 검증과 별개") if concrete else ''
+        return (f"구조응답·개별 한계상태 계산 완료 | 최대변위 {result['u_max_m']*1000:.5g} mm | "
+                f"PDC 회전각 구간(조건부): {m7.get('damage_label')}\n"
+                f"{crack_text} · {integrated_text}\n"
+                f"{applicability_note}\n"
+                "재료·전단 한계상태와 조건부 회전각 구간은 별도 평가 · 연성비 μ는 진단값(비지배)\n"
+                f"감쇠비={damping_text} · DIF는 해당 해석의 재료 설정 사용 · 소성 이력 미적용\n"
+                "개별 한계 이용률 계산이며 손상 진전·붕괴 예측 또는 실제 시공벽 안전 인증이 아님"
+                + material_note)
+
+    @Property(bool)
+    def qra_rc_structure_cancelable(self):
+        result = AnalysisResultsForm._current_rc_structure_result(self)
+        return (result.get('status') == 'RUNNING'
+                and result.get('cancellation_protocol') == 1
+                and bool(result.get('summary_path')))
+
+    @Property(bool)
+    def qra_rc_structure_resumable(self):
+        from hyramgui.models.rc_wall_bridge import resumable
+        return resumable(AnalysisResultsForm._current_rc_structure_result(self))
+
+    @Slot(result=bool)
+    def resume_rc_structure(self):
+        from hyramgui.models.rc_wall_bridge import resume_structural_bridge
+        try:
+            updated = resume_structural_bridge(AnalysisResultsForm._current_rc_structure_result(self))
+        except (OSError, ValueError):
+            return False
+        self.state.qra_results['rc_wall_structure'] = updated
+        return True
+
+    @Slot(result=bool)
+    def cancel_rc_structure(self):
+        result = AnalysisResultsForm._current_rc_structure_result(self)
+        if (result.get('status') != 'RUNNING' or not result.get('summary_path')
+                or result.get('cancellation_protocol') != 1):
+            return False
+        from pathlib import Path
+        from hyramgui.models.rc_execution import request_cancel
+        return request_cancel(Path(result['summary_path']).parent)
 
     @Property(str)
-    def qra_kr_wall_structural_sensitivity_data(self):
-        """캔틸레버 SDOF 민감도 원자료 JSON."""
-        res = self._qra_result()
-        return json.dumps(
-            res.get('kr_wall_structural_sensitivity_data') or {},
-            ensure_ascii=False)
+    def qra_rc_structure_plots(self):
+        result = AnalysisResultsForm._current_rc_structure_result(self)
+        # Keep assessment data/archived summary, but display graphs only in QRA.
+        paths = result.get('visualization_files', []) if (result.get('status') in ('PASS', 'RUNNING')
+                    or result.get('partial_graphs_available')) else []
+        # M1 and M2/M3 occupy the two existing load-plot slots. Only five
+        # structural slots follow; completed plots replace their previews.
+        by_name = {str(p).replace('\\', '/').rsplit('/', 1)[-1]: p for p in paths}
+        slots = [('result_M6_displacement.png', 'stage_M6_displacement.png'),
+                 ('result_M6_steel_strain.png',),
+                 ('result_M6_concrete_strain.png',),
+                 ('result_M6_rotation.png', 'stage_M6_rotation.png'),
+                 ('result_M7_limit_utilization.png',)]
+        if result.get('status') != 'PASS':
+            # Atomically published partial results use the explicit ``stage_``
+            # names.  A legacy/in-memory RUNNING result can still contain
+            # completed M6 ``result_`` plots; expose those, but never M7's
+            # unfinished verdict.  M5 remains an internal diagnostic unless it
+            # came from the validated staged-summary path.
+            if result.get('partial_graphs_available'):
+                slots = [('stage_M5_moment_curvature.png',),
+                         ('stage_M6_displacement.png',),
+                         ('stage_M6_rotation.png',)]
+            else:
+                slots = [('result_M6_displacement.png',),
+                         ('result_M6_steel_strain.png',),
+                         ('result_M6_concrete_strain.png',),
+                         ('result_M6_rotation.png',)]
+        return json.dumps([next(by_name[n] for n in slot if n in by_name)
+                           for slot in slots if any(n in by_name for n in slot)])
 
-    @Property(str)
-    def qra_kr_fp_comparison(self):
-        """KGS FP216(제조식) vs FP217(저장식) 비교 파일 경로."""
-        res = self._qra_result()
-        return res.get('kr_fp_comparison', '') or ''
+    def _current_rc_structure_result(self):
+        from hyramgui.models.rc_partial_results import with_completed_stages
+        return with_completed_stages(AnalysisResultsForm._raw_rc_structure_result(self))
 
-    @Property(str)
-    def qra_kr_kgs_compliance_plot(self):
-        """KGS FP216/FP217 조항별 설치기준 판정표 파일 경로."""
-        res = self._qra_result()
-        return res.get('kr_kgs_compliance_plot', '') or ''
-
-    @Property(str)
-    def qra_kr_kgs_compliance_data(self):
-        """저장된 KGS 조항별 판정결과 JSON."""
-        res = self._qra_result()
-        return json.dumps(res.get('kr_kgs_compliance') or {}, ensure_ascii=False)
+    def _raw_rc_structure_result(self):
+        """Resolve a completed background M4-M7 summary without blocking QRA."""
+        result = self._qra_result().get('rc_wall_structure') or {}
+        if result.get('status') == 'RUNNING' and result.get('summary_path'):
+            from pathlib import Path
+            path = Path(result['summary_path'])
+            if path.is_file():
+                try:
+                    loaded = json.loads(path.read_text(encoding='utf-8'))
+                    loaded['summary_path'] = str(path)
+                    loaded['worker_pid'] = result.get('worker_pid')
+                    return loaded
+                except (OSError, ValueError, TypeError):
+                    pass
+            from hyramgui.models.rc_worker_health import worker_alive
+            if worker_alive(result.get('worker_pid')) is False:
+                # Completion may have been published between the first read
+                # and the exit check. Read once more before reporting failure.
+                try:
+                    loaded = json.loads(path.read_text(encoding='utf-8'))
+                    return dict(loaded, summary_path=str(path), worker_pid=result.get('worker_pid'))
+                except (OSError, ValueError, TypeError):
+                    return dict(result, status='INTERRUPTED',
+                                error_code='WORKER_EXITED_WITHOUT_RESULT')
+            staged = path.parent/'staged_summary.json'
+            if staged.is_file():
+                try:
+                    loaded = json.loads(staged.read_text(encoding='utf-8'))
+                    if loaded.get('status') == 'RUNNING':
+                        return dict(result, **loaded)
+                except (OSError, ValueError, TypeError):
+                    pass
+        return result
 
     @Property(str)
     def qra_thermal_data(self):

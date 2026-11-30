@@ -357,7 +357,7 @@ class ModelBase:
     def reset_session_dir(self):
         """ Clears the manually-set session directory and restores default behavior via config setting. """
         try:
-            default_dir = helpers.init_session_dir(parent_dir=app_settings.DATA_DIR)
+            default_dir = app_settings.create_default_session_dir()
             if os.access(default_dir, os.W_OK):
                 self.session_dir.set_from_model(default_dir)
                 app_settings.SESSION_DIR = Path(default_dir)

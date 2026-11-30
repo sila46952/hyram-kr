@@ -160,8 +160,13 @@ def create_default_component_set(species:Union[str, dict],
     """
     categories_w_counts = get_component_counts_for_species(
         species, saturated_phase)
-    categories = list(categories_w_counts.keys())
-    counts = list(categories_w_counts.values())
+    active_components = [
+        (category, quantity)
+        for category, quantity in categories_w_counts.items()
+        if quantity > 0
+    ]
+    categories = [category for category, _ in active_components]
+    counts = [quantity for _, quantity in active_components]
     component_set = create_component_set(
         species=species,
         categories=categories,

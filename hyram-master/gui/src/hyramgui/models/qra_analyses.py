@@ -8,7 +8,6 @@ If not, see https://www.gnu.org/licenses/.
 """
 import logging
 import math
-import shutil
 
 import numpy as np
 import scipy.constants as constants
@@ -18,7 +17,8 @@ from hyramgui.hygu.utils import helpers
 from pathlib import Path
 
 from hyram.qra import analysis as qra
-from hyramgui.models.kr_viz import generate_all_kr_plots
+from hyram.qra import defaults as qra_defaults
+from hyram.qra import pipe_size
 from hyram.qra.uncertainty import (generate_distributions,
                                    set_components,
                                    set_fueling_failures,
@@ -26,6 +26,7 @@ from hyram.qra.uncertainty import (generate_distributions,
                                    set_leak_frequency_definitions)
 from hyram.qra.uq.distributions import (DeterministicCharacterization, BetaDistribution,
                                         LognormalDistribution, UniformDistribution, NormalDistribution)
+from hyram.phys import api as phys
 
 
 def _get_phase(gui_val):
@@ -151,6 +152,92 @@ def _format_occupant_data(distr_index, a, b, unit_conv):
     return distr, data
 
 
+def _run_qra_wall_load_chain(*, params, rel_species, rel_phase, rel_t,
+                             pipe_d, mass_flow_rates, mach_speed, output_dir,
+                             verbose=False):
+    """Run the independent M1-M3 chain for the selected QRA leak-size case.
+
+    QRA's risk calculation retains its native five leak-size cases, but the
+    wall-load result follows the user's ``mass_flow_leak`` selection and runs
+    exactly one case per request.
+    """
+    if not params.get('wall_analysis_enabled', False):
+        return None
+
+    # Saved projects created before equipment-origin selection was introduced
+    # have no ``leak_source`` key.  Match the GUI's current default while still
+    # rejecting an explicitly invalid value below.
+    source = params.get('leak_source', 'dispenser')
+    length = params.get('wall_length')
+    if length is not None and (not math.isfinite(float(length)) or float(length) <= 0):
+        raise ValueError('Actual wall length must be positive or omitted')
+    if source not in ('compressor', 'storage', 'dispenser', 'vehicle'):
+        raise ValueError('Select a valid equipment explosion origin')
+
+    wall_options = {
+        'wall_distance_m': params['wall_x'],
+        'wall_width_m': params['wall_width'],
+        'wall_height_m': params['wall_height'],
+        'shape_ratio_r': params['wall_m2_shape_ratio'],
+        'm2_time_step_s': params['wall_m2_time_step'],
+        'distance_sweep_m': params['wall_distance_sweep'],
+    }
+    ambient_fluid = phys.create_fluid('AIR', params['amb_t'], params['amb_p'])
+    release_fluid = phys.create_fluid(
+        rel_species, rel_t, params['rel_p'], phase=rel_phase)
+    pipe_flow_area = pipe_size.calc_pipe_flow_area(pipe_d)
+    leak_ids = ('ld01', 'ld1', 'l1', 'l10', 'l100')
+    leak_id = params.get('mass_flow_leak')
+    if leak_id not in leak_ids:
+        raise ValueError('Invalid QRA leak-size selection')
+    idx = leak_ids.index(leak_id)
+    leak_size = qra_defaults.default_leak_sizes[idx]
+    orifice_diameter = pipe_size.calc_orifice_diameter(
+        pipe_flow_area, leak_size / 100.0)
+    case = phys.compute_overpressure(
+        method=params['overp_method'],
+        locations=[],
+        ambient_fluid=ambient_fluid,
+        release_fluid=release_fluid,
+        orifice_diameter=orifice_diameter,
+        mass_flow=(mass_flow_rates[idx]
+                   if mass_flow_rates is not None else None),
+        release_angle=params['rel_angle'],
+        discharge_coefficient=params['discharge'],
+        nozzle_model=params['nozzle'],
+        bst_flame_speed=mach_speed,
+        origin_at_orifice=True,
+        tnt_factor=params['tnt_factor'],
+        create_overpressure_plot=False,
+        create_impulse_plot=False,
+        output_dir=output_dir,
+        verbose=verbose,
+        rc_wall_load_options={
+            **wall_options,
+            'selected_equipment': source,
+            'wall_length_m': params.get('wall_length'),
+            'plot_filename_prefix': f"qra_rc_wall_{leak_size:g}",
+        })
+    wall_payload = case.get('rc_wall_load')
+    results = [{
+        'leak_size_percent': leak_size,
+        'mass_flow_rate_kg_s': case.get('mass_flow_rate'),
+        'rc_wall_load': wall_payload,
+    }]
+    return {
+        'status': wall_payload.get('status', 'FAIL') if isinstance(wall_payload, dict) else 'FAIL',
+        'error_code': (wall_payload.get('error_code') if isinstance(wall_payload, dict)
+                       else 'RC_WALL_LOAD_RESULT_MISSING'),
+        'selected_leak_size_percent': leak_size,
+        'wall_distance_m': params['wall_x'],
+        'wall_width_m': params['wall_width'],
+        'wall_height_m': params['wall_height'],
+        'wall_thickness_m': params['wall_thickness'],
+        'wall_concrete_fc_mpa': params['wall_concrete_fc'],
+        'cases': results,
+    }
+
+
 def do_qra_analysis(analysis_id, params: dict, global_status_dict: dict):
     """
     Executes QRA analysis with parameters formatted for backend, and parses relevant results once complete.
@@ -184,6 +271,13 @@ def do_qra_analysis(analysis_id, params: dict, global_status_dict: dict):
     Path.mkdir(output_dir, parents=True, exist_ok=True)
 
     results = dict(status=1, output_dir=output_dir, analysis_type='qra')
+
+    if params.get('wall_analysis_enabled', False):
+        from hyram.rc_wall.input_limits import validate_qra_wall_inputs
+        try:
+            validate_qra_wall_inputs(params, load_controls=True)
+        except ValueError as exc:
+            return dict(results, status=-1, message=str(exc))
 
     rel_species = params['fuel']
     rel_phase = _get_phase(params['fluid_phase'])
@@ -339,161 +433,23 @@ def do_qra_analysis(analysis_id, params: dict, global_status_dict: dict):
                                              output_dir=output_dir,
                                              create_plots=True)
 
+        # The QRA wall block is the authoritative source for M1-M3 wall
+        # inputs.  Keep it separate from occupant-risk arrays while exposing
+        # one result for every QRA leak-size case.
+        rc_wall_loads = _run_qra_wall_load_chain(
+            params=params, rel_species=rel_species, rel_phase=rel_phase,
+            rel_t=rel_t, pipe_d=pipe_d, mass_flow_rates=mass_flow_rates,
+            mach_speed=mach_speed, output_dir=output_dir, verbose=verbose)
+        if rc_wall_loads is not None:
+            analysis_dict['rc_wall_loads'] = rc_wall_loads
+            from .rc_wall_bridge import run_structural_bridge
+            analysis_dict['rc_wall_structure'] = run_structural_bridge(
+                wall_loads=rc_wall_loads, params=params, output_dir=output_dir,
+                analysis_id=analysis_id, status_dict=global_status_dict)
+
         results['status'] = 1
 
         analysis_dict['leak_results'] = [res for res in analysis_dict['leak_results']]
-
-        # KGS 시각화 전체 생성
-        try:
-            rel_params = {
-                'pipe_d': pipe_d,
-                'amb_t': params['amb_t'],
-                'amb_p': params['amb_p'],
-                'rel_t': rel_t,
-                'rel_p': params['rel_p'],
-                'rel_phase': rel_phase,
-                'discharge': params['discharge'],
-                'rel_species': rel_species,
-                'rel_humid': params['humid'],
-                'nozzle': params['nozzle'],
-                'detection_credit': params['detection'],
-                'overp_method': params['overp_method'],
-                'tnt_factor': params['tnt_factor'],
-                'bst_flame_speed': mach_speed,
-                'ign_probs': ign_probs,
-                'probit_thermal_id': params['thermal_probit'],
-                'exposure_time': params['exposure_t'],
-                'probit_overp_id': params['overp_probit'],
-                'nozzle_model': params['nozzle'],
-                'rel_angle': params['rel_angle'],
-                'mass_flow_rates': mass_flow_rates,
-                'ft_overrides': f_release_overrides,
-                'component_counts': gui_component_counts,
-                'component_frequencies': gui_component_frequencies,
-                'failure_set_override': failure_set,
-                'wall_x':           params.get('wall_x',           100.0),
-                'wall_width':       params.get('wall_width',       100.0),
-                'wall_height':      params.get('wall_height',        2.0),
-                'wall_thickness':   params.get('wall_thickness',    0.20),
-                'wall_concrete_fc': params.get('wall_concrete_fc',  24.0),
-                'wall_concrete_ft': params.get('wall_concrete_ft',  None),
-                'wall_concrete_fr': params.get('wall_concrete_fr',  None),
-                'wall_concrete_fv': params.get('wall_concrete_fv',  None),
-                'wall_mix_cement':  params.get('wall_mix_cement',  350.0),
-                'wall_mix_water':   params.get('wall_mix_water',   175.0),
-                'wall_mix_sand':    params.get('wall_mix_sand',    700.0),
-                'wall_mix_gravel':  params.get('wall_mix_gravel', 1050.0),
-                'wall_rebar_ratio':    params.get('wall_rebar_ratio', 0.1534),
-                'wall_rebar_fy':      params.get('wall_rebar_fy',     400.0),
-                'h2_pressure':        params.get('h2_pressure', 'bar350'),
-                'kgs_code':           params.get('kgs_code', 'fp216'),
-                'kgs_capacity_nm3':   params.get('kgs_capacity_nm3'),
-                'kgs_dist_protected_class1': params.get('kgs_dist_protected_class1'),
-                'kgs_dist_protected_class2': params.get('kgs_dist_protected_class2'),
-                'kgs_dist_occupied_building': params.get('kgs_dist_occupied_building'),
-                'kgs_dist_high_voltage': params.get('kgs_dist_high_voltage'),
-                'kgs_dist_low_voltage': params.get('kgs_dist_low_voltage'),
-                'kgs_dist_fire_source_detour': params.get('kgs_dist_fire_source_detour'),
-                'kgs_dist_flammable_storage': params.get('kgs_dist_flammable_storage'),
-                'kgs_dist_other_flammable_gas': params.get('kgs_dist_other_flammable_gas'),
-                'kgs_dist_oxygen_equipment': params.get('kgs_dist_oxygen_equipment'),
-                'kgs_dist_business_boundary': params.get('kgs_dist_business_boundary'),
-                'kgs_dist_dispenser_road': params.get('kgs_dist_dispenser_road'),
-                'kgs_dist_railway': params.get('kgs_dist_railway'),
-                'kgs_dist_storage_dispenser': params.get('kgs_dist_storage_dispenser'),
-                'kgs_wall_installed': params.get('kgs_wall_installed', True),
-                'kgs_wall_sightline_blocked': params.get('kgs_wall_sightline_blocked', False),
-                'kgs_wall_road_exception': params.get('kgs_wall_road_exception', False),
-                'kgs_wall_equipment_distance': params.get('kgs_wall_equipment_distance'),
-                'kgs_rebar_diameter_mm': params.get('kgs_rebar_diameter_mm'),
-                'kgs_rebar_spacing_h': params.get('kgs_rebar_spacing_h'),
-                'kgs_rebar_spacing_v': params.get('kgs_rebar_spacing_v'),
-                'kgs_foundation_height': params.get('kgs_foundation_height'),
-                'kgs_backfill_depth': params.get('kgs_backfill_depth'),
-                'kgs_foundation_thickness': params.get('kgs_foundation_thickness'),
-                'station_storage_x':   params.get('station_storage_x',   24.0),
-                'station_dispenser_x': params.get('station_dispenser_x', 48.0),
-                'station_vehicle_x':   params.get('station_vehicle_x',   62.0),
-                'leak_source':         params.get('leak_source',         'dispenser'),
-            }
-            kr_paths = generate_all_kr_plots(analysis_dict, locs, output_dir, rel_params=rel_params)
-            # 논문 재현에 사용하지 않는 장식성 위험영역 이미지 4종은
-            # 생성·표시·결과폴더 저장 대상에서 제외한다.
-            analysis_dict['kr_concentric_plot']           = None
-            analysis_dict['kr_flame_comparison']          = kr_paths.get('flame_comparison')
-            # kr_explosion_comparison: 결과 화면에서 제거
-            # kr_blast_overpressure_scenario: 결과 화면에서 제거
-            analysis_dict['kr_station_layout']              = None
-            analysis_dict['kr_flame_contour']             = kr_paths.get('flame_contour')
-            # 구형 과압 임계값 기반 방호벽 결과는 제거
-            analysis_dict['kr_extreme_explosion_scenarios']     = None
-            # kr_sdof_time_history: 결과 화면에서 제거
-            # kr_wall_thickness_sensitivity: 결과 화면에서 제거
-            analysis_dict['kr_pll_contribution']          = kr_paths.get('pll_contribution')
-            analysis_dict['kr_safety_distance_table']     = kr_paths.get('safety_distance_table')
-            analysis_dict['kr_interpretation']            = kr_paths.get('interpretation')
-            analysis_dict['kr_segment_contribution']      = kr_paths.get('segment_contribution')
-            analysis_dict['kr_fp_comparison']             = kr_paths.get('fp_comparison')
-            analysis_dict['kr_equipment_structural_results'] = kr_paths.get(
-                'equipment_structural_results')
-            analysis_dict['kr_wall_structural_sensitivity'] = kr_paths.get(
-                'wall_structural_sensitivity')
-            analysis_dict['kr_wall_structural_sensitivity_data'] = kr_paths.get(
-                'wall_structural_sensitivity_data')
-            analysis_dict['kr_kgs_compliance_plot']       = kr_paths.get('kgs_compliance')
-            analysis_dict['kr_kgs_compliance']            = kr_paths.get('kgs_compliance_data')
-            analysis_dict['kr_equipment_contributions']   = kr_paths.get('equipment_contribution_data')
-
-            # 논문용 결과 이미지 5종을 바탕화면의 HyRAM-KR 수정 폴더에도 자동 보관한다.
-            # 기존 HyRAM+ 세션 결과는 그대로 유지하며, 실행별 폴더를 사용해 덮어쓰지 않는다.
-            try:
-                viz_base = Path.home() / 'Desktop' / 'HyRAM-KR 수정' / '결과 이미지'
-                viz_dest = viz_base / output_dirname
-                viz_dest.mkdir(parents=True, exist_ok=True)
-                displayed_keys = [
-                    'segment_contribution',
-                    'fp_comparison',
-                    'equipment_structural_results',
-                    'wall_structural_sensitivity',
-                    'kgs_compliance',
-                ]
-                for key in displayed_keys:
-                    src = kr_paths.get(key)
-                    if not src:
-                        continue
-                    src_path = Path(src)
-                    if src_path.is_file():
-                        shutil.copy2(src_path, viz_dest / src_path.name)
-                        for extension in ('.svg', '.pdf'):
-                            vector_path = src_path.with_suffix(extension)
-                            if vector_path.is_file():
-                                shutil.copy2(vector_path, viz_dest / vector_path.name)
-                proc_log.info(f"논문용 결과 이미지 자동 저장: {viz_dest}")
-            except Exception as copy_exc:
-                proc_log.warning(f"이미지 자동 저장 실패: {copy_exc}")
-
-        except Exception as kr_exc:
-            proc_log.warning(f"KGS 시각화 생성 실패: {kr_exc}")
-            analysis_dict['kr_concentric_plot']           = None
-            analysis_dict['kr_flame_comparison']          = None
-            # kr_explosion_comparison: 결과 화면에서 제거
-            # kr_blast_overpressure_scenario: 결과 화면에서 제거
-            analysis_dict['kr_station_layout']              = None
-            analysis_dict['kr_flame_contour']             = None
-            analysis_dict['kr_extreme_explosion_scenarios']     = None
-            # kr_sdof_time_history: 결과 화면에서 제거
-            # kr_wall_thickness_sensitivity: 결과 화면에서 제거
-            analysis_dict['kr_pll_contribution']          = None
-            analysis_dict['kr_safety_distance_table']     = None
-            analysis_dict['kr_interpretation']            = None
-            analysis_dict['kr_segment_contribution']      = None
-            analysis_dict['kr_fp_comparison']             = None
-            analysis_dict['kr_equipment_structural_results'] = None
-            analysis_dict['kr_wall_structural_sensitivity'] = None
-            analysis_dict['kr_wall_structural_sensitivity_data'] = None
-            analysis_dict['kr_kgs_compliance_plot']       = None
-            analysis_dict['kr_kgs_compliance']            = None
-            analysis_dict['kr_equipment_contributions']   = None
 
         results['data'] = analysis_dict
 
