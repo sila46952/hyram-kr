@@ -4,6 +4,7 @@ from pathlib import Path, PurePosixPath
 
 build_dir = Path(SPECPATH)
 project_dir = build_dir.parents[1] / 'hyram-master'
+release_name = 'HyRAM-KF-Windows-x64'
 source_dir = project_dir / 'src'
 gui_dir = project_dir / 'gui' / 'src'
 gui_package = gui_dir / 'hyramgui'
@@ -18,7 +19,7 @@ datas = [
     (str(source_dir / 'hyram' / 'rc_wall' / '*.py'), 'hyram/rc_wall'),
 ]
 for filename in ('COPYING.txt', 'COPYRIGHT.txt', 'THIRD-PARTY-LICENSES.txt'):
-    datas.append((str(project_dir / filename), 'licenses/HyRAM-KR'))
+    datas.append((str(project_dir / filename), 'licenses/HyRAM-KF'))
 
 analysis = Analysis(
     [str(build_dir / 'launch.py')],
@@ -64,15 +65,16 @@ exe = EXE(
     analysis.scripts,
     [],
     exclude_binaries=True,
-    name='HyRAM-KR-Windows-x64',
+    name=release_name,
     console=False,
     upx=False,
     icon=str(gui_package / 'assets' / 'logo' / 'icon.ico'),
+    version=str(build_dir / 'version_info.txt'),
 )
 COLLECT(
     exe,
     analysis.binaries,
     analysis.datas,
     upx=False,
-    name='HyRAM-KR-Windows-x64',
+    name=release_name,
 )

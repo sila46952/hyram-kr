@@ -30,7 +30,7 @@ ApplicationWindow {
     minimumHeight: 700
 
     visible: true
-    title: "수소 및 대체연료 위험성 평가 모델 (HyRAM+)"
+    title: "수소 및 대체연료 위험성 평가 모델 (%1)".arg(app_form.display_name)
 
     // ===========================
     // ==== Global Properties ====
@@ -333,8 +333,8 @@ ApplicationWindow {
         id: shutdownPopup
         allowClose: false
         isCentered: true
-        header: "HyRAM+ 종료 중"
-        content: "HyRAM+를 종료하는 중입니다..."
+        header: "%1 종료 중".arg(app_form.display_name)
+        content: "%1를 종료하는 중입니다...".arg(app_form.display_name)
         onOpened: app_form.shutdown()
     }
 
@@ -393,7 +393,7 @@ ApplicationWindow {
             app_form.save_file_as(selectedFile);
         }
         fileMode: FileDialog.SaveFile
-        nameFilters: ["HyRAM+ 파일 (*.hrm)", "JSON files (*.JSON *.json)"]
+        nameFilters: ["%1 파일 (*.hrm)".arg(app_form.display_name), "JSON files (*.JSON *.json)"]
         defaultSuffix: "hrm"
     }
 
@@ -403,7 +403,7 @@ ApplicationWindow {
             app_form.load_save_file(selectedFile);
         }
         fileMode: FileDialog.OpenFile
-        nameFilters: ["HyRAM+ 파일 (*.hrm)", "JSON files (*.JSON *.json)"]
+        nameFilters: ["%1 파일 (*.hrm)".arg(app_form.display_name), "JSON files (*.JSON *.json)"]
         defaultSuffix: "hrm"
     }
 
@@ -482,7 +482,7 @@ ApplicationWindow {
     AboutPage {
         id: aboutPopup
         logoSrc: "assets/logo/banner_slim_lg.jpg"
-        title: "HyRAM+ 정보"
+        title: "%1 정보".arg(app_form.display_name)
         urlDescrip: '<html><style type="text/css"></style><a href="https://hyram.sandia.gov">HyRAM+ Website</a></html>'
         url: "https://hyram.sandia.gov"
         height: parent.height * 0.9
@@ -621,7 +621,7 @@ ApplicationWindow {
                             Layout.preferredWidth: 40
                             Layout.preferredHeight: 36
                             img: 'gear-solid'
-                            tooltip: "HyRAM+ 설정 보기"
+                            tooltip: "%1 설정 보기".arg(app_form.display_name)
                             onClicked: {
                                 settingsPage.open();
                             }

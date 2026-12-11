@@ -48,10 +48,11 @@ def _boot_log(message):
         candidates = []
         userprofile = os.environ.get("USERPROFILE")
         localappdata = os.environ.get("LOCALAPPDATA")
+        log_name = f"{app_settings.DISPLAY_NAME}-boot.log"
         if userprofile:
-            candidates.append(Path(userprofile) / "Desktop" / "HyRAM-KR-boot.log")
+            candidates.append(Path(userprofile) / "Desktop" / log_name)
         if localappdata:
-            candidates.append(Path(localappdata) / "HyRAM-KR-boot.log")
+            candidates.append(Path(localappdata) / log_name)
         for log_path in candidates:
             try:
                 log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -121,6 +122,7 @@ def main():
 
     _boot_log("creating QGuiApplication")
     app = QGuiApplication(sys.argv)
+    app.setApplicationDisplayName(app_settings.DISPLAY_NAME)
     _boot_log("created QGuiApplication")
     icon_path = app_settings.CWD_DIR.joinpath('assets/logo/').joinpath(icon_file)
     app.setWindowIcon(QIcon(icon_path.as_posix()))
@@ -165,6 +167,7 @@ def main():
         _boot_log("QML load failed: no root objects")
         sys.exit(-1)
 
+    _boot_log(f"Window title: {roots[0].property('title')}")
     for root in roots:
         try:
             root.setProperty("visible", True)

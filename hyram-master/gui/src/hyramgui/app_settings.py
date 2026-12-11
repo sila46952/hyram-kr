@@ -25,6 +25,7 @@ USE_LOGFILE = True
 
 APPNAME = "HyRAM+"
 APPNAME_LOWER = APPNAME.lower()
+DISPLAY_NAME = "HyRAM-KF"
 VERSION = "6.1.0"
 
 BASE_DIR = Path(os.path.dirname(__file__))

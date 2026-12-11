@@ -80,6 +80,10 @@ class HyramAppForm(forms.AppForm):
                                "You should have received a copy of the GNU General Public License along with HyRAM+. "
                                "If not, see https://www.gnu.org/licenses/.")
 
+    @Property(str, constant=True)
+    def display_name(self):
+        return app_settings.DISPLAY_NAME
+
     def check_form_valid(self, *args, **kwargs) -> bool:
         """Checks whether form state is valid. Triggers form alert display and continuous validation when invalid.
 

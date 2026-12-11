@@ -64,7 +64,7 @@ FormPage {
             id: formHeader
             font.weight: 600
             Layout.leftMargin: 14
-            text: "HyRAM+에 오신 것을 환영합니다"
+            text: "%1에 오신 것을 환영합니다".arg(app_form.display_name)
         }
 
         Rectangle {
