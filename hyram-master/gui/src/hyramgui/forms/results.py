@@ -614,20 +614,34 @@ class AnalysisResultsForm(ResultsForm):
 
     @Property(str)
     def qra_rc_wall_data(self):
-        """Format the selected QRA leak-size M1-M3 result for the table."""
+        """Format the calculated RC wall load and the applied Duvall coefficients."""
         wall = self._qra_result().get('rc_wall_loads') or {}
         rows = []
+        load_labels = {'bst': 'BST 자동 계산', 'bst_fixed_p0': 'P₀ 고정 듀발 보조해석'}
         for case in wall.get('cases', []):
             load = case.get('rc_wall_load') or {}
             m1 = load.get('m1') or {}
+            m2 = load.get('m2') or {}
             m3 = load.get('m3') or {}
             reflected = m3.get('reflected_pressure_pa') or []
+            load_mode = load.get('load_input_mode', 'bst')
+            peak_wall = load.get('peak_wall_overpressure_pa')
+            if peak_wall is None and reflected:
+                peak_wall = max(reflected)
+            incident = m2.get('incident_peak_pa', m1.get('incident_peak_pa'))
+            impulse = m1.get('positive_impulse_pa_s')
+            xi, alpha, beta = (m2.get(key) for key in ('xi', 'alpha_s_inv', 'beta_s_inv'))
+            leak, flow = case.get('leak_size_percent'), case.get('mass_flow_rate_kg_s')
             rows.append({
-                'leak': f"{case.get('leak_size_percent', '')}%",
-                'flow': f"{case.get('mass_flow_rate_kg_s', 0.0):.3e}",
-                'incident': f"{m1.get('incident_peak_pa', 0.0) / 1000.0:.3f}",
-                'reflected': f"{max(reflected) / 1000.0:.3f}" if reflected else '',
-                'impulse': f"{m1.get('positive_impulse_pa_s', 0.0):.3e}",
+                'load_mode': load_labels.get(load_mode, load_mode),
+                'leak': f"{leak}%" if leak is not None else '—',
+                'flow': f"{flow:.3e}" if flow is not None else '—',
+                'incident': f"{incident / 1000.0:.3f}" if incident is not None else '',
+                'reflected': f"{peak_wall / 1000.0:.3f}" if peak_wall is not None else '',
+                'impulse': f"{impulse:.3e}" if impulse is not None else '',
+                'p0': f"{incident * xi / 1000.0:.3f}" if incident is not None and xi is not None else '',
+                'alpha': f"{alpha:.3f}" if alpha is not None else '',
+                'beta': f"{beta:.3f}" if beta is not None else '',
                 'status': str(load.get('status', '')),
             })
         return json.dumps(rows)

@@ -37,6 +37,7 @@ from .enums import (FuelMixType, NozzleType, PhaseType, LeakSizeType, Overpressu
 from .fields import LognormField, DistributionField
 from .qra_fixed_inputs import PIPE_INNER_DIAMETER_M
 from hyram.rc_wall.input_limits import QRA_WALL_BOUNDS, validate_qra_wall_inputs
+from hyram.rc_wall.m2 import DEFAULT_SHAPE_RATIO_R
 from .units import Pressure, Time, Area, Volume, Density, Mass
 from .species import species_dict, hydrogen, methane, propane, nitrogen, co2, ethane, nbutane, isobutane, npentane, isopentane, nhexane, blend
 
@@ -319,7 +320,9 @@ class State(ModelBase):
             value=[5, 10, 15, 20, 25, 30])
         self.wall_m2_shape_ratio = NumField(
             'M2 Duvall 형상비 r', slug='wall_m2_shape_ratio',
-            value=1.5, min_value=1.0000001)
+            value=DEFAULT_SHAPE_RATIO_R, min_value=1.0000001)
+        self.wall_duvall_fixed_amplitude = BoolField(
+            '듀발 계수 P₀ 고정', slug='wall_duvall_fixed_amplitude', value=False)
         self.wall_m2_time_step = NumField(
             'M2 시간이력 간격 dt', slug='wall_m2_time_step',
             unit=Time.sec, value=0.0001, min_value=0.0)
@@ -1242,7 +1245,7 @@ class State(ModelBase):
             'wall_mix_cement', 'wall_mix_water', 'wall_mix_sand',
             'wall_mix_gravel', 'wall_rebar_ratio', 'wall_rebar_fy',
             'wall_analysis_enabled', 'wall_distance_sweep',
-            'wall_m2_shape_ratio', 'wall_m2_time_step',
+            'wall_m2_time_step',
         }
         if 'h2_pressure' not in data:
             pressure = data.get('rel_p', {}).get('value')
@@ -1258,6 +1261,11 @@ class State(ModelBase):
         for key in extension_keys:
             if key not in data:
                 data[key] = deepcopy(defaults[key])
+        # Old projects use the reference Duvall shape and conserve the BST peak.
+        data.setdefault('wall_m2_shape_ratio',
+                        defaults['wall_m2_shape_ratio'] | {'value': DEFAULT_SHAPE_RATIO_R})
+        data.setdefault('wall_duvall_fixed_amplitude',
+                        defaults['wall_duvall_fixed_amplitude'] | {'value': False})
 
         old_sync_conc_val = self._sync_conc_and_freqs
         self._sync_conc_and_freqs = False

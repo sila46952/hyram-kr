@@ -524,6 +524,29 @@ FormPage {
                                     Layout.preferredWidth: 75
                                 }
                             }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                enabled: wall_analysis_enabled_c.value
+                                opacity: enabled ? 1 : fadeVal
+
+                                FloatParamField {
+                                    param: wall_m2_shape_ratio_c
+                                    label.text: "듀발 형상비 r"
+                                    showUnitSelector: false
+                                    tipText: "입사과압 시간이력의 형상을 정하는 1보다 큰 값입니다."
+                                }
+                                BoolParamField {
+                                    param: wall_duvall_fixed_amplitude_c
+                                    label.Layout.preferredWidth: 0
+                                    input.text: "입사압 진폭 P₀ 고정 (보조해석)"
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    font.pointSize: labelFontSize - 1
+                                    wrapMode: Text.WordWrap
+                                    text: "입사 임펄스는 BST 계산값을 사용합니다. P₀를 고정하면 형상비 r에 따라 최대 과압이 달라집니다."
+                                }
+                            }
                             GridLayout {
                                 columns: 3
                                 columnSpacing: 16
@@ -614,7 +637,7 @@ FormPage {
                             }
                         }
                     }
-                    // Numerical settings remain in configuration; no advanced controls here.
+                    // Other numerical settings remain in configuration.
 
                     FormSectionHeader3 {title: "연결 배관" }
                     // Header3Description {

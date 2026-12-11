@@ -481,9 +481,8 @@ class BST_method(Generic_overpressure_method):
         return scaled_distance
 
     def calc_unscaled_distance(self, scaled_distance):
-        unscaled_distance = scaled_distance * (self.energy / self.ambient_pressure) ** (1/3)  # m
-        distance = unscaled_distance + self.origin[0]  # account for x-location of origin
-        return distance
+        """Convert the scaled radius to meters from the overpressure origin."""
+        return scaled_distance * (self.energy / self.ambient_pressure) ** (1/3)
 
     def calc_scaled_impulse(self, impulse):
         scaled_impulse = impulse * self.speed_of_sound / self.energy ** (1/3) / self.ambient_pressure ** (2/3)

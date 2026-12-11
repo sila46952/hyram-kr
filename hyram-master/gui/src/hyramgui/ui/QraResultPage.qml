@@ -89,6 +89,8 @@ ResultPage
         rcWallSection.visible = false;
         rcStructureSection.visible = false;
         structuralPlotFiles = [];
+        rcWallLoadMode.text = "";
+        rcWallDuvallCoefficients.text = "";
 
         descrip.text = "";
 
@@ -208,6 +210,18 @@ ResultPage
         status.text = "완료";
         status.color = color_success;
         rcWallSection.visible = pyform.qra_rc_wall_available;
+        if (rcWallSection.visible) {
+            const rows = JSON.parse(pyform.qra_rc_wall_data);
+            if (rows.length > 0) {
+                const wallLoad = rows[0];
+                rcWallLoadMode.text = "하중 계산 방식 " + (wallLoad.load_mode || "BST 자동 계산");
+                if (wallLoad.p0 && wallLoad.alpha && wallLoad.beta) {
+                    rcWallDuvallCoefficients.text = "듀발 계수  P₀ = " + wallLoad.p0 + " kPa, α = "
+                        + wallLoad.alpha + " s⁻¹, β = " + wallLoad.beta + " s⁻¹";
+                }
+            }
+            rcWallTable.updateTable(null);
+        }
         rcStructureSection.visible = pyform.qra_rc_structure_status !== '';
         rcStructureStatus.text = pyform.qra_rc_structure_status;
         structuralPlotFiles = JSON.parse(pyform.qra_rc_structure_plots);
@@ -617,11 +631,13 @@ ResultPage
                             parent: rcWallSection.containerRef
                             Layout.leftMargin: 5
 
-                            Caption {
-                                text: "선택한 누출 크기의 HyRAM+ BST → M1 → M2 → M3 결과"
-                            }
+                            Caption { id: rcWallLoadMode; visible: text.length > 0 }
+                            Caption { id: rcWallDuvallCoefficients; visible: text.length > 0 }
 
-                            Caption { text: "현재 입력 기반 과압 반경·방호벽 배치 (차폐효과·손상판정 아님)" }
+                            Caption {
+                                text: "BST 기준 과압 반경 및 방호벽 배치 (차폐효과·손상판정 아님)"
+                                visible: rcWallScenarioPlot.filename !== ""
+                            }
                             SimImage {
                                 id: rcWallScenarioPlot
                                 Layout.fillWidth: true
@@ -635,7 +651,8 @@ ResultPage
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
-                                    Caption { text: "① 폭압–거리 (M1)" }
+                                    visible: rcWallDistancePlot.filename !== ""
+                                    Caption { text: "BST 기준 과압과 임펄스의 거리별 변화 (M1)" }
                                     SimImage {
                                         id: rcWallDistancePlot
                                         Layout.fillWidth: true
@@ -647,7 +664,8 @@ ResultPage
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
-                                    Caption { text: "② 압력–시간 (M2→M3)" }
+                                    visible: rcWallPressureTimePlot.filename !== ""
+                                    Caption { text: "입사 및 벽면 과압 시간이력 (M2→M3)" }
                                     SimImage {
                                         id: rcWallPressureTimePlot
                                         Layout.fillWidth: true
@@ -659,14 +677,15 @@ ResultPage
                             }
 
                             DataTable {
+                                id: rcWallTable
                                 tableW: 900;
                                 tableH: 40 + 25 + 10;
                                 headerH: 40;
                                 nCols: 6;
                                 colW: 145;
                                 tableModelRef: rcWallTableModel
-                                headers: [ "누출 크기", "질량유량 (kg/s)", "M1 입사 peak (kPa)",
-                                           "M3 반사 peak (kPa)", "M1 임펄스 (Pa·s)", "상태" ]
+                                headers: [ "누출 크기", "질량유량 (kg/s)", "최대 입사과압 (kPa)",
+                                           "최대 벽면 과압 (kPa)", "입사 임펄스 (Pa s)", "상태" ]
                                 keys: [ 'leak', 'flow', 'incident', 'reflected', 'impulse', 'status' ]
                                 dataSourceCallback: function() { return pyform.qra_rc_wall_data; };
 

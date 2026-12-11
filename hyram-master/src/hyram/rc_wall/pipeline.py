@@ -125,14 +125,16 @@ def run_load_chain_from_hyram_bst_model(*, bst_model, wall_distance_m,
                                         wall_width_m, wall_height_m,
                                         shape_ratio_r, m2_time_step_s,
                                         direction=(1.0, 0.0, 0.0),
-                                        distance_sweep_m=None):
+                                        distance_sweep_m=None,
+                                        fixed_duvall_amplitude=False):
     """Run the directly connected HyRAM+ BST -> M1 -> M2 -> M3 chain."""
     m1 = evaluate_m1_from_hyram_bst_model(
         bst_model, wall_distance_m=wall_distance_m, direction=direction)
     if m1.status != "OK":
         return _failed("M1", m1, m1=m1)
     m2 = generate_from_m1(
-        m1, shape_ratio_r=shape_ratio_r, time_step_s=m2_time_step_s)
+        m1, shape_ratio_r=shape_ratio_r, time_step_s=m2_time_step_s,
+        fixed_duvall_amplitude=fixed_duvall_amplitude)
     if m2.status != "OK":
         return _failed("M2", m2, m1=m1, m2=m2)
     m3 = evaluate_from_m2(

@@ -179,6 +179,7 @@ def _run_qra_wall_load_chain(*, params, rel_species, rel_phase, rel_t,
         'wall_width_m': params['wall_width'],
         'wall_height_m': params['wall_height'],
         'shape_ratio_r': params['wall_m2_shape_ratio'],
+        'fixed_duvall_amplitude': params.get('wall_duvall_fixed_amplitude', False),
         'm2_time_step_s': params['wall_m2_time_step'],
         'distance_sweep_m': params['wall_distance_sweep'],
     }

@@ -10,6 +10,7 @@ DEFAULT_SHAPE_RATIO_R = 1.5
 TAIL_LIMIT = 1.0e-4
 PEAK_ERROR_LIMIT = 0.005
 IMPULSE_ERROR_LIMIT = 0.01
+MAX_REFINED_TIME_STEPS = 100_000
 M2_MODEL_VERSION = "M2 Duvall 1.0"
 
 
@@ -73,8 +74,20 @@ def _trapezoid(values, time):
                for i in range(1, len(time)))
 
 
+def _duvall_scale(shape_ratio):
+    delta = shape_ratio - 1.0
+    return math.exp(math.log(shape_ratio) / delta) * shape_ratio / delta
+
+
 def generate_duvall(incident_peak_pa, positive_impulse_pa_s, *,
-                     shape_ratio_r=DEFAULT_SHAPE_RATIO_R, time_step_s=None):
+                     shape_ratio_r=DEFAULT_SHAPE_RATIO_R, time_step_s=None,
+                     fixed_duvall_amplitude=False):
+    """Generate a pulse and optionally keep its reference amplitude fixed.
+
+    With a fixed amplitude, incident_peak_pa is the peak used to establish
+    the amplitude at DEFAULT_SHAPE_RATIO_R. The result records the applied
+    peak at shape_ratio_r and retains the requested positive impulse.
+    """
     audit = {}
     try:
         peak = _positive(incident_peak_pa, "incident_peak_pa")
@@ -91,9 +104,9 @@ def generate_duvall(incident_peak_pa, positive_impulse_pa_s, *,
         dt = _positive(time_step_s, "time_step_s")
 
         delta = r - 1.0
-        q = math.log(r) / delta
-        exp_q = math.exp(q)
-        xi = exp_q * r / delta
+        xi = _duvall_scale(r)
+        if fixed_duvall_amplitude:
+            peak *= _duvall_scale(DEFAULT_SHAPE_RATIO_R) / xi
         alpha = peak * xi * delta / (r * impulse)
         beta = r * alpha
         peak_time = math.log(r) / (alpha * delta)
@@ -102,6 +115,12 @@ def generate_duvall(incident_peak_pa, positive_impulse_pa_s, *,
         if not all(math.isfinite(v) and v > 0 for v in
                    (xi, alpha, beta, peak_time, end_bound)):
             raise ArithmeticError("non-finite Duvall parameter")
+        if fixed_duvall_amplitude:
+            dt = min(dt, peak_time / 20.0)
+            if end_bound / dt > MAX_REFINED_TIME_STEPS:
+                return M2Result(
+                    status="INVALID_INPUT", error_code="EXCESSIVE_PRESSURE_SAMPLES",
+                    warnings=("The sensitivity pulse requires too many pressure samples at this resolution",))
         config_version = _configuration_version(r, dt)
         audit.update(incident_peak_pa=peak, positive_impulse_pa_s=impulse,
                      shape_ratio_r=r, config_version=config_version, xi=xi,

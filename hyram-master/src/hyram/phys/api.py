@@ -1076,8 +1076,13 @@ def compute_overpressure(method: str, locations,
     else:
         raise ValueError('Invalid method name in unconfined overpressure analysis')
 
-    overpressure = over_pressure_model.calc_overpressure(locations)
-    impulse = over_pressure_model.calc_impulse(locations)
+    if len(locations):
+        overpressure = over_pressure_model.calc_overpressure(locations)
+        impulse = over_pressure_model.calc_impulse(locations)
+    else:
+        # Wall-only requests evaluate the wall later and need no location arrays.
+        overpressure = np.empty(0)
+        impulse = np.empty(0)
 
     if create_overpressure_plot:
         log.info("Creating overpressure plot")
@@ -1142,6 +1147,13 @@ def compute_overpressure(method: str, locations,
             **wall_chain_options,
         )
         wall_payload = wall_result.to_dict()
+        if wall_chain_options.get('fixed_duvall_amplitude'):
+            wall_payload['load_input_mode'] = 'bst_fixed_p0'
+            if wall_result.status == 'OK':
+                from hyram.rc_wall.m3 import reflected_pressure
+                wall_payload['peak_wall_overpressure_pa'] = reflected_pressure(
+                    wall_result.m2.incident_peak_pa, wall_result.m1.ambient_pressure_pa,
+                )
         wall_payload['origin_assumption'] = (
             'SELECTED_EQUIPMENT_IS_EXPLOSION_ORIGIN' if selected_equipment else 'BST_MODEL_ORIGIN')
         wall_payload['selected_equipment'] = selected_equipment
